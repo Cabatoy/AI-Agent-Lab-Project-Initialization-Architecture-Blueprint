@@ -64,6 +64,9 @@ public class PasswordRecoveryBrowserTests
             const string oldPassword = "synthetic-old-password";
             const string newPassword = "synthetic-new-password";
             const string bobPassword = "synthetic-bob-password";
+            var carol = Assert.IsType<UserIdentity>((await UserIdentityStore.CreateAsync(cs, "carol@example.test", "carol")).Identity);
+            const string carolPassword = "synthetic-carol-password";
+            Assert.True(await LocalCredentialStore.SetInitialPasswordAsync(cs, carol.Id, carolPassword));
             Assert.True(await LocalCredentialStore.SetInitialPasswordAsync(cs, alice.Id, oldPassword));
             Assert.True(await LocalCredentialStore.SetInitialPasswordAsync(cs, bob.Id, bobPassword));
 
@@ -212,15 +215,27 @@ public class PasswordRecoveryBrowserTests
                 await SubmitLogin(recoveryPage, "alice@example.test", newPassword);
                 phase = "verifying the new password";
                 await Assertions.Expect(recoveryPage.GetByText("alice@example.test")).ToBeVisibleAsync();
-                phase = "opening an independent second-account sign-in";
-                await using var bobNewContext = await browser.NewContextAsync(new() { IgnoreHTTPSErrors = true });
-                bobNewContext.SetDefaultTimeout(45000);
-                var bobNewPage = await bobNewContext.NewPageAsync();
-                await bobNewPage.GotoAsync(origin);
-                phase = "submitting the second-account password";
-                await SubmitLogin(bobNewPage, "bob@example.test", bobPassword);
-                phase = "verifying the second-account password";
-                await Assertions.Expect(bobNewPage.GetByText("bob@example.test")).ToBeVisibleAsync();
+                // All browser contexts share the loopback login rate limit.
+                // Reuse Bob's verified session to stay within five login requests.
+                phase = "signing in and refreshing a third account";
+                await using var carolContext = await browser.NewContextAsync(new() { IgnoreHTTPSErrors = true });
+                carolContext.SetDefaultTimeout(45000);
+                var carolPage = await carolContext.NewPageAsync();
+                await carolPage.GotoAsync(origin);
+                await SubmitLogin(carolPage, "carol@example.test", carolPassword);
+                await Assertions.Expect(carolPage.GetByText("carol@example.test")).ToBeVisibleAsync();
+                await carolPage.GetByRole(AriaRole.Button, new() { Name = "Refresh session" }).ClickAsync();
+                await Assertions.Expect(carolPage.GetByText("carol@example.test")).ToBeVisibleAsync();
+
+                phase = "verifying independent sessions after third-account sign-out";
+                await carolPage.GetByRole(AriaRole.Button, new() { Name = "Sign out" }).ClickAsync();
+                await Assertions.Expect(carolPage.GetByRole(AriaRole.Heading, new() { Name = "Sign in to HIC" })).ToBeVisibleAsync();
+                await carolPage.ReloadAsync();
+                await Assertions.Expect(carolPage.GetByRole(AriaRole.Heading, new() { Name = "Sign in to HIC" })).ToBeVisibleAsync();
+                await recoveryPage.GetByRole(AriaRole.Button, new() { Name = "Refresh session" }).ClickAsync();
+                await Assertions.Expect(recoveryPage.GetByText("alice@example.test")).ToBeVisibleAsync();
+                await bobPage.GetByRole(AriaRole.Button, new() { Name = "Refresh session" }).ClickAsync();
+                await Assertions.Expect(bobPage.GetByText("bob@example.test")).ToBeVisibleAsync();
             }
             catch (Exception exception)
             {
