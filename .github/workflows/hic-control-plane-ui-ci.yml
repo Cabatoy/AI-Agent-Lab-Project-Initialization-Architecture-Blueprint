@@ -1,6 +1,7 @@
 name: HIC Control Plane and Web UI CI
 
 on:
+  workflow_dispatch:
   pull_request:
     branches: [develop, main]
     paths:
