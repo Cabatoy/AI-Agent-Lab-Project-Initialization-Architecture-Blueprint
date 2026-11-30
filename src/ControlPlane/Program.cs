@@ -309,6 +309,7 @@ PasswordRecoveryEndpoints.Map(app, postgresConnectionString, trustedAuthOrigin,
     builder.Configuration["HIC_MAIL_TRUSTED_RESET_ORIGIN"], passwordResetStore);
 
 PersonalTaskEndpoints.Map(app, postgresConnectionString, trustedAuthOrigin);
+PersonalConversationEndpoints.Map(app, postgresConnectionString, trustedAuthOrigin);
 
 // Explicit, read-only, allowlisted diagnostics. Not a task approval or execution API.
 app.MapGet("/diagnostics/local", async (CancellationToken cancellationToken) =>
