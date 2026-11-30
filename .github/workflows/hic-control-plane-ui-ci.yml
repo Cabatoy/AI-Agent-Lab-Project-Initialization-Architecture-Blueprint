@@ -2,7 +2,7 @@ name: HIC Control Plane and Web UI CI
 
 on:
   pull_request:
-    branches: [develop, main]
+    branches: [develop, main, task/128-operator-approval-draft]
     paths:
       - 'HumanInControl.sln'
       - 'AI-Agent-Lab.sln'
@@ -39,9 +39,39 @@ permissions:
   contents: read
 
 jobs:
+  merge-snapshot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Verify live operator approval merge snapshot
+        if: github.base_ref == 'task/128-operator-approval-draft'
+        shell: bash
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          HEAD_REF: ${{ github.head_ref }}
+          EVENT_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+        run: |
+          set -euo pipefail
+          test "$HEAD_REPOSITORY" = "$GITHUB_REPOSITORY"
+          base_sha="$(git ls-remote --exit-code origin "refs/heads/$BASE_REF" | cut -f1)"
+          head_sha="$(git ls-remote --exit-code origin "refs/heads/$HEAD_REF" | cut -f1)"
+          read -r checked_sha parent_base parent_head extra < <(git rev-list --parents -n 1 HEAD)
+          printf 'Checkout: %s\nBase parent: %s\nHead parent: %s\nLive base: %s\nLive head: %s\n' \
+            "$checked_sha" "$parent_base" "$parent_head" "$base_sha" "$head_sha"
+          test "$checked_sha" = "$GITHUB_SHA"
+          test -z "${extra:-}"
+          test "$parent_base" = "$base_sha"
+          test "$parent_head" = "$head_sha"
+          test "$parent_head" = "$EVENT_HEAD_SHA"
+
   isolated-health-runner:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    needs: merge-snapshot
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -101,6 +131,7 @@ jobs:
   web-ui:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    needs: merge-snapshot
     defaults:
       run:
         working-directory: src/WebUI
