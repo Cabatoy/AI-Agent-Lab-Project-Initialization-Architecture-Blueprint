@@ -1,18 +1,33 @@
 # HIC Issue Reader — least-privilege security contract (Issue #80)
 
-**Status:** proposed documentation-only; NOT implemented, installed, enabled, merged, or authorized for live credentials.
+## Yönetici özeti
 
-**Pinned source:** #73 `07a49f9d511ad7dfd55b9f258f759568061e7046`. This document is stacked on that exact commit. User-visible Issue import remains blocked until a human-reviewed operator acceptance.
+**Durum:** R0 tasarım önerisi ve tarihsel bulgular korunur; dar R1 reader ayrımı #73 kaynaklarında uygulanmıştır. Bu, tasarımın tamamının onaylandığı veya canlı kabulün tamamlandığı anlamına gelmez. #80 açık kalır; kullanıcıya açılış insan incelemeli operator kabulüne bağlıdır.
 
-## Findings in current code
+**Tarihsel pin:** #73 `07a49f9d511ad7dfd55b9f258f759568061e7046`. Bu belge dalının kaynak tabanı bu commit'tir; aşağıdaki R1 kanıtı ayrı kaynak snapshot'ına aittir, bu dala aktarılmış uygulama kodu değildir.
+
+## Teknik ek
+
+### R1 kaynak ve CI kanıtı — 30 Kasım 2026
+
+- Uygulama anchor'ı: `f6bb65af950346604906f5792e15fcf1b96c6076`; fixture düzeltmesi sonrası kanıt anchor'ı: `1421b4b62a900c23c608e699db6b3d2e7c601424`. İkincisi R1 uygulamasını içerir; kaynak incelemesi bu sabit sürümlere aittir.
+- `src/ControlPlane/GitHubIssueReader.cs`, `IIssueSourceReader` (`Configured`, `ReadAsync(string?, CancellationToken)`) ve `GitHubIssueReader` ayrımını uygular. `GitHubIssuePreview.Map` üç issue endpoint'inde bu reader'ı kullanır; publisher yapılandırmasına/token'ına fallback yoktur. Operator doğrulamasından sonra eksik reader yapılandırması `503` döndürür.
+- Reader ayrı `HIC_GITHUB_ISSUE_APP_ID`, `HIC_GITHUB_ISSUE_INSTALLATION_ID`, `HIC_GITHUB_ISSUE_PRIVATE_KEY_PATH`, `HIC_GITHUB_ISSUE_REPOSITORY_ID` ve `HIC_GITHUB_ISSUE_REPOSITORY` ayarlarını kullanır. App, installation ve üretilen token izinleri tam olarak `issues:read` + `metadata:read` olmalıdır; ek/yazma izinleri reddedilir. Installation repository envanteri tek yapılandırılmış repository ile eşleşmelidir. Publisher broker ve yayın yetkisi değiştirilmez.
+- Destek yalnız kimliği doğrulanmış reader ile **public** repository içindir; anonim mod uygulanmamıştır. Private repository, issue gövdesi istenmeden reddedilir. Mevcut `CaptureResponse` PR reddi korunur; bu kontrol tarihsel pin'de zaten vardır, yeni R1 kazanımı değildir.
+- [CI run 46468452509](https://github.com/Cabatoy/AI-Agent-Lab-Project-Initialization-Architecture-Blueprint/actions/runs/46468452509) altı job'da başarılıdır. Run metadata'sındaki head `1421b4b62a900c23c608e699db6b3d2e7c601424`; checkout logundaki gerçek test snapshot'ı `a4cee79ee3910d5d49b9bf60028498c7f157acc7`, bu head'in base `ff4337578df67b1905e52abd664b5548efcbc9de` ile sentetik merge'üdür. Disposable PostgreSQL job'ında API **231/231**, Bridge job adımında **150/150** geçti. Bunlar bu base/head çiftinin kanıtıdır; #85'in veya sonraki ürün zincirinin merge-snapshot CI kanıtı değildir.
+- Gerçek GitHub App kurulumu/credential, private erişim, gerçek browser üzerinden ayrı insan confirm'i ve restart/dedup/audit canlı kabulü doğrulanmış değildir. Sentetik provider ve disposable DB sonuçları bu kapıların yerine geçmez; yeni credential, migration veya runtime izni vermez.
+
+### Tarihsel R0 bulguları — yalnız `07a49f9` snapshot'ı
 
 - `GitHubIssuePreview.Map` uses `GitHubAppBroker.Destination` and `GitHubAppBroker.OpenAsync` by default for source preview, prepared import and confirmation.
 - `GitHubAppBroker.OpenAsync` obtains installation tokens with `contents=write`, `pull_requests=write`, `metadata=read`; `CheckPermissions` requires exactly these publication-oriented grants. Requests being GET does **not** reduce that token's authority.
-- `GitHubIssuePreview.Fetch` rechecks exact destination and rejects private repositories, but reuses publisher-authorized API. Its `GetAsync("/issues/{number}")` needs explicit Issue-vs-PR discrimination, using the `pull_request` payload field.
+- `GitHubIssuePreview.Fetch` rechecks exact destination and rejects private repositories, but reuses publisher-authorized API. Its `CaptureResponse` call already rejects the `pull_request` payload field; preserve that Issue-vs-PR discrimination.
 - `GitHubIssueImportStore` performs actor-bound five-minute preview, GitHub source reread, transactional revision dedup and Draft creation; preserve this flow and existing schema. Separate broker changes must not widen permission, bypass actor binding, auto-confirm, dispatch, or publish.
 - `hic_issue_import_previews` is immutable with no documented expiry cleanup; retention/capacity is follow-up design, not permission to delete or migrate live data.
 
 ## Boundaries and design decisions to resolve
+
+Aşağıdaki R0 maddeleri ve örnek arayüzler tasarım önerisidir; tamamı onaylanmış mimari karar veya uygulanmış R1 sözleşmesi değildir. Uygulanmış dar mekanizma yukarıdaki kaynak kaydıyla sınırlıdır; capability/status, anonim/private modlar ve genişletilmiş arayüz alanları buradan yetki kazanmaz.
 
 1. Define **`IIssueSourceReader`** or equivalent narrow interface: `ReadIssueAsync(ValidatedIssueReference, ActorContext, CancellationToken)` returns canonical source identity and revision digest, never credentials or mutable API clients. It must not expose commit, branch, PR write or installation-wide repository enumeration to consumers. Keep publisher broker unchanged.
 2. Separate **capability/status** from credential details. Public-only, authenticated-read-only and unavailable modes are distinct. Public anonymous mode must be explicitly allowlisted for one repository with strict hostname and path validation; no fallback to publisher write token when read authentication fails. Private mode requires a separately approved installed reader identity and read-scoped GitHub App permissions. Check actual GitHub App installation grants rather than assuming GitHub token exchange can narrow installation permissions not granted to the app.
@@ -45,6 +60,8 @@ No new API endpoint is authorized by this design alone. If a status route is imp
 
 ## Negative test / acceptance matrix
 
+Bu tablo hedeflenen negatif test/kabul matrisidir; tüm satırların R1'de veya canlı ortamda doğrulandığı iddiası değildir.
+
 | Case | Expected outcome |
 | --- | --- |
 | Publisher write credential configured, reader absent | Issue read unavailable; never use publisher credential |
@@ -69,11 +86,11 @@ No new API endpoint is authorized by this design alone. If a status route is imp
 
 ## Implementation sequencing and acceptance
 
-**R0 — design and test harness:** this document, provider fixtures and explicit security tests. No new grants or runtime behaviour.
+**R0 — tasarım kaydı:** bu belgenin tarihsel bulguları ve önerileri; tek başına yeni grant veya runtime davranışı yetkilendirmez.
 
-**R1 — broker split in separate Draft PR:** implement dedicated reader abstraction plus strictly bounded configuration/status and mock provider tests. Keep publisher API and its token use isolated. Start with public-only **synthetic** fixture. Do not install a real app or request keys.
+**R1 — kaynakta uygulanmış dar ayrım:** yukarıdaki #73 anchor'larında ayrı reader, minimal izin doğrulaması, publisher fallback'inin kaldırılması ve sentetik provider testleri bulunur. Bu kayıt önerilen capability/status arayüzünün tamamının uygulandığı anlamına gelmez; gerçek App kurulumu veya key edinimi yetkisi vermez.
 
-**R2 — disposable acceptance:** exact-head GitHub CI and dedicated v11 PostgreSQL tests; isolated preview on separate ports/resources. Inspect real browser source → review → prepare → separate human confirm, restart/dedup/audit with zero run/queue/publication. Installing reader credentials for private GitHub issues or migrating a real database requires a new explicit scoped human decision.
+**R2 — açık kabul kapıları:** yukarıdaki CI/disposable DB kanıtı yalnız kaydedilen snapshot içindir. Sonraki gerçek base/head merge-snapshot CI aktarımı ayrıca doğrulanmalıdır. Gerçek browser source → review → prepare → ayrı insan confirm, restart/dedup/audit ve sıfır run/queue/publication kabulü tamamlandı sayılmaz. İzole preview veya canlı runtime işlemi bu belgeyle başlatılmaz. Reader credential kurulumu, private erişim veya gerçek veritabanı migration'ı yeni ve açık kapsamlı insan kararı gerektirir.
 
 **Out of scope:** Dashboard UI code (#82/#84), Fusion developer automation (#83), model lifecycle (#76), Worker/executor (#63), automatic PR merge, deploy, GitHub App credential acquisition, real private issue access.
 
