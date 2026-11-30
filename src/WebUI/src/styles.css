@@ -157,6 +157,7 @@ footer span { margin: 0 6px; }
 .account-details .account-id { color: #95a5ba; font-family: ui-monospace, monospace; font-size: 11px; }
 .auth-actions { display: flex; flex-wrap: wrap; gap: 10px; }
 .auth-preview-note { margin-top: 28px; padding: 15px; border: 1px solid #695332; border-radius: 7px; background: #282319; }
+.auth-preview-note:empty { display: none; }
 .auth-preview-note strong { color: #f5d9a4; font-size: 12px; }
 .auth-preview-note p { margin: 7px 0 10px; color: #b7a987; font-size: 11px; line-height: 1.5; }
 .auth-footer { margin: 17px 0 0; color: #8494aa; font-size: 10px; line-height: 1.5; }
