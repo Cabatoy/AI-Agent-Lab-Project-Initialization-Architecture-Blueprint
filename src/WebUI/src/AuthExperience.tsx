@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { api, ApiError, type HicAccount } from './api';
 import { PasswordRecovery } from './PasswordRecovery';
+import { PersonalTasks } from './PersonalTasks';
 
 const signInLocales = {
   en: {
@@ -166,6 +167,43 @@ export function AuthExperience({ onOpenPreview }: { onOpenPreview: () => void })
     }
   };
 
+  const sessionEnded = useCallback(() => {
+    requestSequence.current += 1;
+    setAccount(null);
+    setStatus('signed-out');
+    setOperation(null);
+    setError(null);
+    setNotice('Your session is no longer active. Sign in again.');
+  }, []);
+
+  useEffect(() => {
+    if (status !== 'signed-in' || !account) return;
+    let active = true;
+    let checking = false;
+    const check = async () => {
+      if (checking) return;
+      checking = true;
+      const requestId = requestSequence.current;
+      try {
+        const current = await api.currentUser();
+        if (active && requestId === requestSequence.current && (!current || current.id.toLowerCase() !== account.id.toLowerCase()))
+          sessionEnded();
+      } catch (reason) {
+        if (active && requestId === requestSequence.current) {
+          sessionEnded();
+          setNotice(null);
+          setError(authError(reason, 'session'));
+        }
+      } finally {
+        checking = false;
+      }
+    };
+    const timer = window.setInterval(() => void check(), 30000);
+    const onFocus = () => void check();
+    window.addEventListener('focus', onFocus);
+    return () => { active = false; window.clearInterval(timer); window.removeEventListener('focus', onFocus); };
+  }, [status, account, sessionEnded]);
+
   return <main className="auth-page">
     <section className="auth-panel" aria-labelledby="auth-title">
       <div className="auth-brand"><span className="brand-mark" aria-hidden="true">H</span><span>HIC · CONTROL PLANE</span></div>
@@ -190,6 +228,7 @@ export function AuthExperience({ onOpenPreview }: { onOpenPreview: () => void })
             {operation === 'checking' ? 'Checking…' : 'Refresh session'}
           </button>
         </div>
+        <PersonalTasks key={account.id} onSessionEnded={sessionEnded} />
       </> : <div lang={locale}>
         <label htmlFor="hic-sign-in-language">{copy.language}</label>{' '}
         <select id="hic-sign-in-language" value={locale} onChange={event => changeLocale(event.target.value)}>

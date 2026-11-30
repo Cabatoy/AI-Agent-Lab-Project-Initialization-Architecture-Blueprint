@@ -104,6 +104,7 @@ public class PasswordRecoveryBrowserTests
             var phase = "starting the fixture";
             try
             {
+                await db.ExecuteAsync(PersonalTaskSchema.MigrationSql);
                 foreach (var pair in settings) Environment.SetEnvironmentVariable(pair.Key, pair.Value);
                 appTask = Task.Run(() =>
                     typeof(UserIdentityStore).Assembly.EntryPoint!.Invoke(null, [Array.Empty<string>()]));
@@ -179,6 +180,25 @@ public class PasswordRecoveryBrowserTests
                 phase = "verifying the second sign-in";
                 await Assertions.Expect(bobPage.GetByText("bob@example.test")).ToBeVisibleAsync();
 
+                phase = "creating isolated personal tasks";
+                await alicePage.GetByLabel("Task title").FillAsync("Alice private draft");
+                await alicePage.GetByLabel("Task description").FillAsync("Alice private details");
+                await alicePage.GetByRole(AriaRole.Button, new() { Name = "Create personal draft" }).ClickAsync();
+                await Assertions.Expect(alicePage.GetByRole(AriaRole.Button, new() { Name = "Alice private draft" })).ToBeVisibleAsync();
+                await alicePage.GetByRole(AriaRole.Button, new() { Name = "Alice private draft" }).ClickAsync();
+                await Assertions.Expect(alicePage.GetByText("Alice private details")).ToBeVisibleAsync();
+                var aliceTaskId = await alicePage.EvaluateAsync<string>("async () => (await (await fetch('/api/personal/tasks')).json())[0].id");
+                await bobPage.GetByRole(AriaRole.Button, new() { Name = "Refresh personal tasks" }).ClickAsync();
+                await Assertions.Expect(bobPage.GetByText("No personal tasks yet.")).ToBeVisibleAsync();
+                Assert.Equal(404, await bobPage.EvaluateAsync<int>(
+                    "async id => (await fetch('/api/personal/tasks/' + id)).status", aliceTaskId));
+                await bobPage.GetByLabel("Task title").FillAsync("Bob private draft");
+                await bobPage.GetByRole(AriaRole.Button, new() { Name = "Create personal draft" }).ClickAsync();
+                await Assertions.Expect(bobPage.GetByRole(AriaRole.Button, new() { Name = "Bob private draft" })).ToBeVisibleAsync();
+                await alicePage.ReloadAsync();
+                await Assertions.Expect(alicePage.GetByRole(AriaRole.Button, new() { Name = "Alice private draft" })).ToBeVisibleAsync();
+                await Assertions.Expect(alicePage.GetByRole(AriaRole.Button, new() { Name = "Bob private draft" })).ToHaveCountAsync(0);
+
                 phase = "requesting the recovery link";
                 await recoveryPage.GotoAsync(origin);
                 await recoveryPage.GetByRole(AriaRole.Button, new() { Name = "Forgot password?" }).ClickAsync();
@@ -200,10 +220,12 @@ public class PasswordRecoveryBrowserTests
                 Assert.False(new Uri(recoveryPage.Url).Query.Contains("reset_token", StringComparison.Ordinal));
 
                 phase = "verifying existing sessions";
-                await alicePage.GetByRole(AriaRole.Button, new() { Name = "Refresh session" }).ClickAsync();
+                await alicePage.ReloadAsync();
                 await Assertions.Expect(alicePage.GetByRole(AriaRole.Heading, new() { Name = "Sign in to HIC" })).ToBeVisibleAsync();
+                await Assertions.Expect(alicePage.GetByText("Alice private draft")).ToHaveCountAsync(0);
                 await bobPage.GetByRole(AriaRole.Button, new() { Name = "Refresh session" }).ClickAsync();
                 await Assertions.Expect(bobPage.GetByText("bob@example.test")).ToBeVisibleAsync();
+                await Assertions.Expect(bobPage.GetByRole(AriaRole.Button, new() { Name = "Bob private draft" })).ToBeVisibleAsync();
 
                 phase = "returning to the sign-in form";
                 await recoveryPage.GetByRole(AriaRole.Button, new() { Name = "Back to sign in" }).ClickAsync();
@@ -215,6 +237,7 @@ public class PasswordRecoveryBrowserTests
                 await SubmitLogin(recoveryPage, "alice@example.test", newPassword);
                 phase = "verifying the new password";
                 await Assertions.Expect(recoveryPage.GetByText("alice@example.test")).ToBeVisibleAsync();
+                await Assertions.Expect(recoveryPage.GetByRole(AriaRole.Button, new() { Name = "Alice private draft" })).ToBeVisibleAsync();
                 // All browser contexts share the loopback login rate limit.
                 // Reuse Bob's verified session to stay within five login requests.
                 phase = "signing in and refreshing a third account";
@@ -266,6 +289,7 @@ public class PasswordRecoveryBrowserTests
                     File.Delete(certPath);
                     File.Delete(keyPath);
                     await db.ExecuteAsync("drop table if exists execution_plans restrict;");
+                    await db.ExecuteAsync("drop table if exists hic_personal_tasks restrict;");
                 }
             }
         });

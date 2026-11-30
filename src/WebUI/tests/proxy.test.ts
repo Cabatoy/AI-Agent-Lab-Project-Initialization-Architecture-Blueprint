@@ -95,6 +95,32 @@ describe('local development proxy', () => {
       ['/health', '/health', '/tasks', '/tasks', '/plans', '/plans', '/diagnostics/local', '/diagnostics/local', `/tasks/${created.id}`, `/tasks/${created.id}`].map(p => `GET ${p}`));
   });
 
+  it('only proxies personal tasks with user cookies and same-origin CSRF for creation', async () => {
+    const cookie = 'hic-user-session=synthetic; hic-antiforgery=synthetic; unrelated=private';
+    for (const path of ['/api/personal/tasks', `/api/personal/tasks/${created.id}`]) {
+      expect((await fetch(`${origin}${path}`, { headers: { origin, cookie } })).status).toBe(200);
+      expect(received.at(-1)?.headers.cookie).toBe('hic-user-session=synthetic; hic-antiforgery=synthetic');
+    }
+    const headers = { origin, cookie, 'content-type': 'application/json', 'x-hic-csrf': 'token' };
+    expect((await fetch(`${origin}/api/personal/tasks`, {
+      method: 'POST', headers, body: JSON.stringify({ title: 'Private', description: '' }),
+    })).status).toBe(201);
+    expect(JSON.parse(received.at(-1)!.body)).toEqual({ title: 'Private', description: '' });
+    expect(received.at(-1)!.headers['x-hic-csrf']).toBe('token');
+    received.length = 0;
+    for (const [path, body, requestHeaders] of [
+      ['/api/personal/tasks', { title: 'Private', description: '', ownerId: created.id }, headers],
+      ['/api/personal/tasks', { title: 'Private', description: '' }, { ...headers, origin: 'https://attacker.example' }],
+      ['/api/personal/tasks', { title: 'Private', description: '' }, { ...headers, 'x-hic-csrf': '' }],
+      [`/api/personal/tasks/${created.id}`, { title: 'Private', description: '' }, headers],
+    ] as const) {
+      expect([400, 403]).toContain((await fetch(`${origin}${path}`, {
+        method: 'POST', headers: requestHeaders, body: JSON.stringify(body),
+      })).status);
+    }
+    expect(received).toEqual([]);
+  });
+
   it('allows only GET reads and POST /api/tasks', async () => {
     const denied: [string, string][] = [
       ['PUT', '/api/tasks'], ['DELETE', '/api/tasks'], ['PATCH', '/api/tasks'], ['POST', '/api/plans'],

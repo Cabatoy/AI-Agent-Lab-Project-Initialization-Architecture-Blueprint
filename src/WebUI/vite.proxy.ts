@@ -4,6 +4,7 @@ import { COMMAND_CENTER_HEADER, COMMAND_CENTER_HEADER_VALUE, MAX_REQUEST_BYTES, 
 
 const readPath = /^\/api\/(?:health|tasks|plans|diagnostics\/local|tasks\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
 const userAuthPath = /^\/api\/(?:auth\/(?:csrf|session|login|logout|password\/(?:forgot|reset))|account\/me)$/;
+const personalTaskPath = /^\/api\/personal\/tasks(?:\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?$/i;
 const createPath = '/api/tasks';
 const localRunnerPath = /^\/api\/local-runner\/(?:session|capabilities|tasks\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/(?:intent|approve)|runs\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:\/execute)?)$/i;
 const UPSTREAM_TIMEOUT_MS = 8000;
@@ -136,8 +137,10 @@ async function userAuthRequest(
   const isLogout = req.method === 'POST' && path === '/api/auth/logout';
   const isForgot = req.method === 'POST' && path === '/api/auth/password/forgot';
   const isReset = req.method === 'POST' && path === '/api/auth/password/reset';
+  const isPersonalCreate = req.method === 'POST' && path === '/api/personal/tasks';
+  const isPersonal = personalTaskPath.test(path);
   const forwardedProto = origin.startsWith('https://') ? 'https' : 'http';
-  if ((!isGet && !isLogin && !isLogout && !isForgot && !isReset) ||
+  if ((!isGet && !isLogin && !isLogout && !isForgot && !isReset && !isPersonalCreate) ||
       (isGet && (path === '/api/auth/password/forgot' || path === '/api/auth/password/reset')))
     return reject(res, 403, 'Authentication endpoint is not allowlisted.', true);
   if (header(req, 'proxy-authorization') !== undefined || header(req, 'authorization') !== undefined)
@@ -179,10 +182,11 @@ async function userAuthRequest(
   if (encoding !== undefined && encoding.toLowerCase() !== 'identity')
     return reject(res, 415, 'Encoded request bodies are not accepted.', true);
   const declared = Number(header(req, 'content-length') ?? '0');
-  if (Number.isFinite(declared) && declared > MAX_AUTH_REQUEST_BYTES)
+  const maxBytes = isPersonal ? 16384 : MAX_AUTH_REQUEST_BYTES;
+  if (Number.isFinite(declared) && declared > maxBytes)
     return reject(res, 413, 'Request body is too large.', true);
 
-  const received = await readBody(req, timeouts.bodyTimeoutMs, MAX_AUTH_REQUEST_BYTES);
+  const received = await readBody(req, timeouts.bodyTimeoutMs, maxBytes);
   if (!received.ok) return reject(res, received.status, received.message, true);
   let parsed: unknown;
   try { parsed = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(received.body)); }
@@ -190,6 +194,16 @@ async function userAuthRequest(
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
     return reject(res, 400, 'Invalid authentication request.');
   const fields = parsed as Record<string, unknown>;
+  if (isPersonalCreate) {
+    if (Object.keys(fields).some(key => key !== 'title' && key !== 'description') ||
+        typeof fields.title !== 'string' || !fields.title.trim() || fields.title.length > 200 ||
+        typeof fields.description !== 'string' || fields.description.length > 8000)
+      return reject(res, 400, 'Invalid personal task request.');
+    forward(req, res, target, 'POST', path.slice(4), timeouts.upstreamTimeoutMs,
+      JSON.stringify({ title: fields.title, description: fields.description }), undefined,
+      userAuthCookies(req), origin, csrfToken, false, forwardedProto);
+    return;
+  }
   if (isForgot) {
     if (Object.keys(fields).length !== 1 || typeof fields.identifier !== 'string' ||
         fields.identifier.trim().length < 1 || fields.identifier.length > 320)
@@ -358,7 +372,7 @@ export function localApiProxy(value?: string, options: ProxyOptions = {}): Plugi
             (authority !== undefined && authority !== `127.0.0.1:${port}`))
           return reject(res, 403, 'Unexpected host.');
         const requestOrigin = header(req, 'origin');
-        if (userAuthPath.test(path)) {
+        if (userAuthPath.test(path) || personalTaskPath.test(path)) {
           void userAuthRequest(req, res, target, origin, path, timeouts);
           return;
         }

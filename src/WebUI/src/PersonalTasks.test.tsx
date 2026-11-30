@@ -1,0 +1,92 @@
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, expect, it, vi } from 'vitest';
+import App from './App';
+
+const user = { id: '01234567-89ab-cdef-0123-456789abcdef', email: 'alex@example.test', username: 'alex' };
+const task = { id: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee', title: 'Private draft', description: 'Private details', createdAtUtc: '2026-11-30T12:00:00Z' };
+
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+it('creates, lists and opens an account task without calling the shared preview API', async () => {
+  let created = false;
+  const fetchMock = vi.fn(async (input: string | URL | Request, options?: RequestInit) => {
+    const url = String(input);
+    if (url === '/api/auth/session') return Response.json({ authenticated: true, user });
+    if (url === '/api/account/me') return Response.json(user);
+    if (url === '/api/auth/csrf') return Response.json({ requestToken: 'csrf-token' });
+    if (url === '/api/personal/tasks' && options?.method === 'POST') {
+      expect(options.credentials).toBe('include');
+      expect(options.headers).toMatchObject({ 'X-HIC-CSRF': 'csrf-token' });
+      expect(JSON.parse(String(options.body))).toEqual({ title: 'Private draft', description: 'Private details' });
+      created = true;
+      return Response.json(task, { status: 201 });
+    }
+    if (url === '/api/personal/tasks') return Response.json(created ? [task] : []);
+    if (url === `/api/personal/tasks/${task.id}`) return Response.json(task);
+    throw new Error(`Unexpected request: ${url}`);
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  render(<App />);
+  await screen.findByText('No personal tasks yet.');
+  fireEvent.change(screen.getByLabelText('Task title'), { target: { value: 'Private draft' } });
+  fireEvent.change(screen.getByLabelText('Task description'), { target: { value: 'Private details' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Create personal draft' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Private draft' }));
+  expect(await screen.findByText('Private details')).toBeInTheDocument();
+  expect(fetchMock.mock.calls.some(([url]) => String(url) === '/api/tasks')).toBe(false);
+});
+
+it('clears task content and returns to sign in on an expired personal request', async () => {
+  let expired = false;
+  vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request) => {
+    const url = String(input);
+    if (url === '/api/auth/session') return Response.json({ authenticated: true, user });
+    if (url === '/api/account/me') return Response.json(user);
+    if (url === '/api/personal/tasks') return expired ? new Response('', { status: 401 }) : Response.json([task]);
+    throw new Error(`Unexpected request: ${url}`);
+  }));
+  render(<App />);
+  expect(await screen.findByRole('button', { name: 'Private draft' })).toBeInTheDocument();
+  expired = true;
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh personal tasks' }));
+  await waitFor(() => expect(screen.getByRole('heading', { name: 'Sign in to HIC' })).toBeInTheDocument());
+  expect(screen.queryByText('Private draft')).not.toBeInTheDocument();
+});
+
+it('clears an idle workspace when session verification detects revocation on focus', async () => {
+  let revoked = false;
+  vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request) => {
+    const url = String(input);
+    if (url === '/api/auth/session') return Response.json(revoked
+      ? { authenticated: false, user: null } : { authenticated: true, user });
+    if (url === '/api/account/me') return Response.json(user);
+    if (url === '/api/personal/tasks') return Response.json([task]);
+    throw new Error(`Unexpected request: ${url}`);
+  }));
+  render(<App />);
+  await screen.findByRole('button', { name: 'Private draft' });
+  revoked = true;
+  fireEvent.focus(window);
+  expect(await screen.findByRole('heading', { name: 'Sign in to HIC' })).toBeInTheDocument();
+  expect(screen.queryByText('Private draft')).not.toBeInTheDocument();
+});
+
+it('blocks repeat creation after an uncertain result until the list is refreshed', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request, options?: RequestInit) => {
+    const url = String(input);
+    if (url === '/api/auth/session') return Response.json({ authenticated: true, user });
+    if (url === '/api/account/me') return Response.json(user);
+    if (url === '/api/auth/csrf') return Response.json({ requestToken: 'csrf-token' });
+    if (url === '/api/personal/tasks' && options?.method === 'POST') throw new TypeError('connection interrupted');
+    if (url === '/api/personal/tasks') return Response.json([]);
+    throw new Error(`Unexpected request: ${url}`);
+  }));
+  render(<App />);
+  await screen.findByText('No personal tasks yet.');
+  fireEvent.change(screen.getByLabelText('Task title'), { target: { value: 'Draft' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Create personal draft' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('could not be confirmed');
+  expect(screen.getByRole('button', { name: 'Create personal draft' })).toBeDisabled();
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh personal tasks' }));
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Create personal draft' })).toBeEnabled());
+});

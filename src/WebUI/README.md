@@ -2,6 +2,12 @@
 
 ## Yönetici özeti
 
+Giriş yapan kullanıcı, sunucu oturumuna bağlı kişisel taslak görevlerini
+oluşturabilir, listeleyebilir ve açabilir. Bu görevler çalıştırılmaz ve aşağıda
+anlatılan, hesaba bağlı olmayan geliştirici önizlemesiyle paylaşılmaz.
+Oturum kapatıldığında veya kişisel istek ya da periyodik oturum kontrolü
+oturumun sona erdiğini belirlediğinde ekrandaki kişisel veriler temizlenir.
+
 Bu yerel HIC ekranı, mevcut Control Plane'in task ve plan bilgilerini gösterir.
 **Command Center** ekranından doğal dilde iş tanımı yazılarak yalnızca **Draft**
 durumunda task oluşturulur. **Local Runner**, yapılandırılmış yerel operatör
@@ -59,10 +65,12 @@ erişimi ayrıca mevcut değilse altyapıyı değiştirmeden API erişimi kullan
 
 Geliştirme proxy'si yalnız allowlist edilmiş GET yollarını (`/health`, `/tasks`,
 `/tasks/{guid}`, `/plans`, `/auth/csrf`, `/auth/session`, `/account/me`) ve
-`POST /api/tasks` yolunu iletir. Local Runner için yalnız session açma,
+`POST /api/tasks` yolunu iletir. `/api/personal/tasks` için oturuma bağlı GET
+ve CSRF korumalı POST, `/api/personal/tasks/{id}` için yalnız GET iletilir;
+yalnız user session ve antiforgery cookie'leri aktarılır. Kişisel görev
+oluşturma body sınırı 16 KiB'dır. Local Runner için yalnız session açma,
 capability/intent/run okuma, exact intent onayı ve allowlist edilmiş run
-başlatma yolları eklenmiştir. HIC user session akışı yalnız `/auth` ve
-`/account/me` için ayrıca allowlist edilmiştir; bu akışta yalnız
+başlatma yolları eklenmiştir. HIC user session akışı `/auth`, `/account/me` ve kişisel görevler için ayrıca allowlist edilmiştir; bu akışta yalnız
 `hic-user-session` ve `hic-antiforgery` cookie'leri iletilir. Local Runner'a ve
 diğer yollara cookie aktarılmaz. Diğer yöntemler, yollar (ör. Worker
 `/approve` ve `/retry`) ve query string'ler reddedilir. Tüm `/api` isteklerinde
@@ -106,7 +114,9 @@ Değer eksik veya geçersizse login/logout fail-closed olarak devre dışıdır.
 `012-hic-user-sessions.sql`, `010-user-identities.sql` ve
 `011-local-credentials.sql` sonrasında yalnız elle uygulanacak additive
 migration'dır; Control Plane başlangıcında otomatik çalışmaz. Bu login
-kontratı için henüz Web UI login ekranı/entegrasyonu yoktur.
+kontratı için Web UI login ekranı ve kişisel görev entegrasyonu vardır.
+Kişisel görevler için `010-user-identities.sql` sonrasında
+`014-personal-tasks.sql` gereklidir; uygulama migration'ı otomatik çalıştırmaz.
 
 Bu sınırlı auth işi genel authentication veya authorization tamamlandı demek
 değildir ve Control Plane'i doğrudan erişime karşı korumaz. `/account/me`

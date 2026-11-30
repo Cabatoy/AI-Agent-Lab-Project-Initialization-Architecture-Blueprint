@@ -3,6 +3,7 @@ import { COMMAND_CENTER_HEADER, COMMAND_CENTER_HEADER_VALUE, type CreateTaskInpu
 export type { CreateTaskInput } from './limits';
 export interface Health { status: string; service: string }
 export interface HicAccount { id: string; email: string; username: string }
+export interface PersonalTask { id: string; title: string; description: string; createdAtUtc: string }
 export interface NativeWorkspaceInspection {
   action: 'workspace.inspect';
   runId: string;
@@ -133,6 +134,8 @@ const localHealthRun: Guard<LocalHealthRunSnapshot> = (v): v is LocalHealthRunSn
 const task: Guard<Task> = (v): v is Task => object(v) && guid(v.id) && str(v.title) &&
   str(v.description) && str(v.status) && Number.isSafeInteger(v.attemptCount) && Number(v.attemptCount) >= 0 &&
   nullable(v.result) && nullable(v.errorMessage) && date(v.createdAtUtc) && date(v.updatedAtUtc);
+const personalTask: Guard<PersonalTask> = (v): v is PersonalTask => object(v) && guid(v.id) &&
+  str(v.title) && str(v.description) && date(v.createdAtUtc);
 const plan: Guard<Plan> = (v): v is Plan => object(v) && guid(v.id) && nullable(v.projectKey) &&
   str(v.requestTitle) && nullable(v.requestDescription) && str(v.status) && str(v.planSummary) &&
   date(v.createdAtUtc) && date(v.updatedAtUtc);
@@ -343,6 +346,36 @@ async function logout(): Promise<void> {
   await authRequest('/auth/logout', 'POST', 204, undefined, csrfToken);
 }
 
+async function personalTasks(): Promise<PersonalTask[]> {
+  const result = await authRequest('/personal/tasks', 'GET', 200);
+  if (!list(personalTask)(result)) throw new ApiError('invalid', 'Personal task list has an unexpected format.');
+  return result;
+}
+
+async function personalTaskDetail(id: string): Promise<PersonalTask> {
+  if (!guid(id)) throw new ApiError('invalid', 'Invalid personal task identifier.');
+  const result = await authRequest(`/personal/tasks/${id}`, 'GET', 200);
+  if (!personalTask(result) || result.id.toLowerCase() !== id.toLowerCase())
+    throw new ApiError('invalid', 'Personal task response has an unexpected format.');
+  return result;
+}
+
+async function createPersonalTask(title: string, description: string): Promise<PersonalTask> {
+  if (!title.trim() || title.length > 200 || description.length > 8000 ||
+      new TextEncoder().encode(JSON.stringify({ title, description })).length > 16384)
+    throw new ApiError('invalid', 'Enter a valid title and description within the request size limit.');
+  const csrf = await getCsrfToken();
+  try {
+    const result = await authRequest('/personal/tasks', 'POST', 201, { title, description }, csrf);
+    if (!personalTask(result)) throw new ApiError('invalid', 'Personal task response has an unexpected format.');
+    return result;
+  } catch (reason) {
+    if (reason instanceof ApiError && (reason.kind !== 'http' || (reason.status !== undefined && reason.status >= 500)))
+      throw new ApiError(reason.kind, 'Creation could not be confirmed. Refresh the list before trying again.', reason.status, true);
+    throw reason;
+  }
+}
+
 async function localRunnerRequest<T>(
   path: string, guard: Guard<T>, token: string, method: 'GET' | 'POST',
   body?: unknown, expectedStatus = 200, timeoutMs = 15000,
@@ -431,6 +464,9 @@ async function inspectNativeWorkspace(timeoutMs = 8000): Promise<NativeWorkspace
 
 export const api = {
   currentUser,
+  personalTasks,
+  personalTaskDetail,
+  createPersonalTask,
   login,
   logout,
   requestPasswordReset,
