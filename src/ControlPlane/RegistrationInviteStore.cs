@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using Dapper;
 using Npgsql;
+using ControlPlane.Api.TransactionalMail;
 
 internal sealed class RegistrationInviteStore
 {
