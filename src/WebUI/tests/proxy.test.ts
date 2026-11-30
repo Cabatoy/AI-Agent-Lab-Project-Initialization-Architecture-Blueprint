@@ -157,12 +157,26 @@ describe('local development proxy', () => {
       expect((await fetch(`${origin}${path}`, { method: 'POST', headers: requestHeaders, body: '{"title":"Private"}' })).status).toBe(403);
     for (const [method, suffix] of [
       ['POST', `/${created.id}`], ['DELETE', ''], ['PATCH', ''], ['GET', '/bad'],
-      ['GET', '/'], ['GET', '?ownerId=synthetic'], ['GET', `/${created.id}/messages`],
-      ['POST', `/${created.id}/messages`], ['POST', `/${created.id}/execute`],
+      ['GET', '/'], ['GET', '?ownerId=synthetic'], ['POST', `/${created.id}/execute`],
     ])
       expect((await fetch(`${origin}${path}${suffix}`, {
         method, headers, ...(method === 'GET' ? {} : { body: '{"title":"Private"}' }),
       })).status).toBe(403);
+    expect(received).toEqual([]);
+  });
+
+  it('proxies only bounded text messages with session cookies and same-origin CSRF', async () => {
+    const path = `/api/personal/conversations/${created.id}/messages`;
+    const headers = { origin, cookie: 'hic-user-session=synthetic; hic-antiforgery=synthetic; unrelated=private',
+      'content-type': 'application/json', 'x-hic-csrf': 'token' };
+    expect((await fetch(`${origin}${path}`, { headers })).status).toBe(200);
+    expect(received.at(-1)?.headers.cookie).toBe('hic-user-session=synthetic; hic-antiforgery=synthetic');
+    expect((await fetch(`${origin}${path}`, { method: 'POST', headers, body: '{"text":"Private note"}' })).status).toBe(201);
+    expect(received.at(-1)).toMatchObject({ url: path.slice(4), body: '{"text":"Private note"}' });
+    received.length = 0;
+    for (const body of [{ text: '' }, { text: 'a'.repeat(4001) }, { text: 'Note', ownerId: created.id }])
+      expect([400, 413]).toContain((await fetch(`${origin}${path}`, { method: 'POST', headers, body: JSON.stringify(body) })).status);
+    expect((await fetch(`${origin}${path}`, { method: 'POST', headers: { ...headers, origin: 'https://attacker.example' }, body: '{"text":"Note"}' })).status).toBe(403);
     expect(received).toEqual([]);
   });
 

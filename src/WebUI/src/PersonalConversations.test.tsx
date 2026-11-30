@@ -34,9 +34,35 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); window.localStorage.clear(); });
 
-it('creates, lists and opens an account conversation without calling preview or message APIs', async () => {
+it('sends a private note and reads it again after reopening the conversation', async () => {
+  const message = { id: 'cccccccc-bbbb-cccc-dddd-eeeeeeeeeeee', text: 'My private note', createdAtUtc: '2026-11-30T12:02:00Z' };
+  let messages: typeof message[] = [];
+  conversationRequest = async (url, options) => {
+    if (url.endsWith('/messages')) {
+      if (options?.method === 'POST') {
+        expect(JSON.parse(String(options.body))).toEqual({ text: message.text });
+        messages = [message];
+        return Response.json(message, { status: 201 });
+      }
+      return Response.json(messages);
+    }
+    return Response.json(url.endsWith(first.id) ? first : [first]);
+  };
+  render(<App />);
+  fireEvent.click(await screen.findByRole('button', { name: first.title }));
+  await screen.findByText('No messages yet.');
+  fireEvent.change(screen.getByLabelText('Message'), { target: { value: message.text } });
+  fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+  await screen.findByText(message.text);
+  fireEvent.click(screen.getByRole('button', { name: 'Close conversation' }));
+  fireEvent.click(screen.getByRole('button', { name: first.title }));
+  expect(await screen.findByText(message.text)).toBeInTheDocument();
+});
+
+it('creates, lists and opens an account conversation without calling preview APIs', async () => {
   let created = false;
   conversationRequest = async (url, options) => {
+    if (url.endsWith('/messages')) return Response.json([]);
     if (options?.method === 'POST') {
       expect(JSON.parse(String(options.body))).toEqual({ title: first.title });
       created = true;
@@ -50,11 +76,11 @@ it('creates, lists and opens an account conversation without calling preview or 
   fireEvent.click(screen.getByRole('button', { name: 'Create conversation' }));
   fireEvent.click(await screen.findByRole('button', { name: first.title }));
   expect(await screen.findByRole('heading', { name: first.title })).toBeInTheDocument();
-  expect(screen.getByText('No messages yet. Messaging is not available.')).toBeInTheDocument();
+  expect(await screen.findByText('No messages yet.')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Close conversation' }));
   expect(screen.queryByRole('heading', { name: first.title })).not.toBeInTheDocument();
   expect(screen.getByLabelText('Conversation title')).toHaveValue('');
-  expect(fetchMock.mock.calls.some(([url]) => /\/api\/(?:tasks|plans)|messages|execute/.test(String(url)))).toBe(false);
+  expect(fetchMock.mock.calls.some(([url]) => /\/api\/(?:tasks|plans)|execute/.test(String(url)))).toBe(false);
   expect(window.localStorage.length).toBe(0);
   expect(window.sessionStorage.length).toBe(0);
 });

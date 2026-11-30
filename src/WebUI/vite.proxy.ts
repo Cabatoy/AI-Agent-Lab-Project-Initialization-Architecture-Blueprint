@@ -6,6 +6,7 @@ const readPath = /^\/api\/(?:health|tasks|plans|diagnostics\/local|tasks\/[0-9a-
 const userAuthPath = /^\/api\/(?:auth\/(?:csrf|session|login|logout|password\/(?:forgot|reset))|account\/me)$/;
 const personalTaskPath = /^\/api\/personal\/tasks(?:\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?$/i;
 const personalConversationPath = /^\/api\/personal\/conversations(?:\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?$/i;
+const personalMessagePath = /^\/api\/personal\/conversations\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/messages$/i;
 const createPath = '/api/tasks';
 const localRunnerPath = /^\/api\/local-runner\/(?:session|capabilities|tasks\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/(?:intent|approve)|runs\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:\/execute)?)$/i;
 const UPSTREAM_TIMEOUT_MS = 8000;
@@ -140,9 +141,10 @@ async function userAuthRequest(
   const isReset = req.method === 'POST' && path === '/api/auth/password/reset';
   const isPersonalCreate = req.method === 'POST' && path === '/api/personal/tasks';
   const isConversationCreate = req.method === 'POST' && path === '/api/personal/conversations';
+  const isMessageCreate = req.method === 'POST' && personalMessagePath.test(path);
   const isPersonal = personalTaskPath.test(path);
   const forwardedProto = origin.startsWith('https://') ? 'https' : 'http';
-  if ((!isGet && !isLogin && !isLogout && !isForgot && !isReset && !isPersonalCreate && !isConversationCreate) ||
+  if ((!isGet && !isLogin && !isLogout && !isForgot && !isReset && !isPersonalCreate && !isConversationCreate && !isMessageCreate) ||
       (isGet && (path === '/api/auth/password/forgot' || path === '/api/auth/password/reset')))
     return reject(res, 403, 'Authentication endpoint is not allowlisted.', true);
   if (header(req, 'proxy-authorization') !== undefined || header(req, 'authorization') !== undefined)
@@ -184,7 +186,7 @@ async function userAuthRequest(
   if (encoding !== undefined && encoding.toLowerCase() !== 'identity')
     return reject(res, 415, 'Encoded request bodies are not accepted.', true);
   const declared = Number(header(req, 'content-length') ?? '0');
-  const maxBytes = isPersonal ? 16384 : MAX_AUTH_REQUEST_BYTES;
+  const maxBytes = isMessageCreate ? 32768 : isPersonal ? 16384 : MAX_AUTH_REQUEST_BYTES;
   if (Number.isFinite(declared) && declared > maxBytes)
     return reject(res, 413, 'Request body is too large.', true);
 
@@ -196,6 +198,15 @@ async function userAuthRequest(
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
     return reject(res, 400, 'Invalid authentication request.');
   const fields = parsed as Record<string, unknown>;
+  if (isMessageCreate) {
+    if (Object.keys(fields).length !== 1 || typeof fields.text !== 'string' ||
+        !fields.text.trim() || fields.text.length > 4000)
+      return reject(res, 400, 'Invalid personal message request.');
+    forward(req, res, target, 'POST', path.slice(4), timeouts.upstreamTimeoutMs,
+      JSON.stringify({ text: fields.text }), undefined,
+      userAuthCookies(req), origin, csrfToken, false, forwardedProto);
+    return;
+  }
   if (isConversationCreate) {
     if (Object.keys(fields).length !== 1 || typeof fields.title !== 'string' ||
         !fields.title.trim() || fields.title.length > 200)
@@ -383,7 +394,7 @@ export function localApiProxy(value?: string, options: ProxyOptions = {}): Plugi
             (authority !== undefined && authority !== `127.0.0.1:${port}`))
           return reject(res, 403, 'Unexpected host.');
         const requestOrigin = header(req, 'origin');
-        if (userAuthPath.test(path) || personalTaskPath.test(path) || personalConversationPath.test(path)) {
+        if (userAuthPath.test(path) || personalTaskPath.test(path) || personalConversationPath.test(path) || personalMessagePath.test(path)) {
           void userAuthRequest(req, res, target, origin, path, timeouts);
           return;
         }
