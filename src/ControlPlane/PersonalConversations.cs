@@ -89,8 +89,8 @@ internal static class PersonalConversationEndpoints
                 return Results.StatusCode(StatusCodes.Status403Forbidden);
             if (!await HicAuthRequestGuard.HasValidCsrfAsync(context, antiforgery))
                 return Results.BadRequest();
-            var text = request.Text?.Trim();
-            if (string.IsNullOrEmpty(text) || text.Length > MaxMessageLength)
+            var text = request.Text;
+            if (string.IsNullOrWhiteSpace(text) || text.Length > MaxMessageLength)
                 return Results.BadRequest(new { error = $"Text is required and must be at most {MaxMessageLength} characters." });
             var message = new PersonalConversationMessage(Guid.NewGuid(), text, DateTime.UtcNow);
             await using var connection = new NpgsqlConnection(connectionString);

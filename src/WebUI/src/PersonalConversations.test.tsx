@@ -59,6 +59,22 @@ it('sends a private note and reads it again after reopening the conversation', a
   expect(await screen.findByText(message.text)).toBeInTheDocument();
 });
 
+it('prevents editing the draft while its submission is in flight', async () => {
+  const pending = deferred();
+  conversationRequest = async (url, options) => {
+    if (url.endsWith('/messages')) return options?.method === 'POST' ? pending.promise : Response.json([]);
+    return Response.json(url.endsWith(first.id) ? first : [first]);
+  };
+  render(<App />);
+  fireEvent.click(await screen.findByRole('button', { name: first.title }));
+  await screen.findByText('No messages yet.');
+  fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'First note' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+  await waitFor(() => expect(screen.getByLabelText('Message')).toBeDisabled());
+  await act(async () => { pending.resolve(Response.json({ id: first.id, text: 'First note', createdAtUtc: first.createdAtUtc }, { status: 201 })); });
+  await screen.findByText('First note');
+});
+
 it('creates, lists and opens an account conversation without calling preview APIs', async () => {
   let created = false;
   conversationRequest = async (url, options) => {

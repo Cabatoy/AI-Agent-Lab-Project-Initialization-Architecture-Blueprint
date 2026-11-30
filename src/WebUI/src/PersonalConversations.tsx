@@ -58,7 +58,7 @@ function ConversationMessages({ id, onError }: { id: string; onError: (reason: u
       <ul>{messages.map(message => <li key={message.id} className="preserve">{message.text}</li>)}</ul>)}
     <form className="auth-form" onSubmit={send}>
       <label htmlFor="personal-message">Message</label>
-      <textarea id="personal-message" required maxLength={4000} value={text} onChange={event => setText(event.target.value)} />
+      <textarea id="personal-message" required maxLength={4000} disabled={saving} value={text} onChange={event => setText(event.target.value)} />
       <button className="primary" type="submit" disabled={saving || uncertain || messages === null}>Send message</button>
     </form>
     {uncertain && <p role="status">Refresh messages before submitting again to avoid creating a duplicate.</p>}

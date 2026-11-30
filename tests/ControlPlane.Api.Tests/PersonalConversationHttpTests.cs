@@ -144,12 +144,12 @@ public class PersonalConversationHttpTests
                 Assert.Equal(HttpStatusCode.Created, messageResponse.StatusCode);
                 var readBack = await clientA.GetFromJsonAsync<MessageResult[]>(messages);
                 Assert.Single(readBack!);
-                Assert.Equal("My private note", readBack![0].Text);
+                Assert.Equal("  My private note  ", readBack![0].Text);
                 var newSession = Guid.NewGuid();
                 await sessions.CreateAsync(newSession, a.Id, DateTime.UtcNow.AddMinutes(10));
                 using var relogin = new HttpClient(new HttpClientHandler { UseCookies = true }) { BaseAddress = new Uri(address) };
                 await relogin.GetAsync($"/test-login/{a.Id}/{newSession}");
-                Assert.Equal("My private note", (await relogin.GetFromJsonAsync<MessageResult[]>(messages))!.Single().Text);
+                Assert.Equal("  My private note  ", (await relogin.GetFromJsonAsync<MessageResult[]>(messages))!.Single().Text);
                 await sessions.RevokeAsync(aSession);
                 Assert.Equal(HttpStatusCode.Unauthorized, (await clientA.GetAsync($"/personal/conversations/{conversation.Id}")).StatusCode);
                 Assert.Equal(HttpStatusCode.Unauthorized, (await clientA.GetAsync(messages)).StatusCode);
