@@ -41,6 +41,10 @@ public class PersonalConversationHttpTests
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync($"/personal/conversations/{Guid.NewGuid()}")).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized,
             (await client.PostAsJsonAsync("/personal/conversations", new { title = "chat" })).StatusCode);
+        var messages = $"/personal/conversations/{Guid.NewGuid()}/messages";
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync(messages)).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized,
+            (await client.PostAsJsonAsync(messages, new { text = "note" })).StatusCode);
     }
 
     [PostgresFact]
@@ -53,6 +57,9 @@ public class PersonalConversationHttpTests
                 await db.ExecuteAsync(UserIdentitySchema.MigrationSql);
                 await db.ExecuteAsync(HicUserSessionSchema.MigrationSql);
                 await db.ExecuteAsync(PersonalConversationSchema.MigrationSql);
+                using (var stream = typeof(PersonalConversationSchema).Assembly.GetManifestResourceStream("PersonalConversationMessageMigration")!)
+                using (var reader = new StreamReader(stream))
+                    await db.ExecuteAsync(await reader.ReadToEndAsync());
                 var a = Assert.IsType<UserIdentity>((await UserIdentityStore.CreateAsync(cs, "alice@example.test", "alice")).Identity);
                 var b = Assert.IsType<UserIdentity>((await UserIdentityStore.CreateAsync(cs, "bob@example.test", "bob")).Identity);
                 var sessions = new HicUserSessionStore(cs);
@@ -124,11 +131,32 @@ public class PersonalConversationHttpTests
                 Assert.Equal(HttpStatusCode.OK, (await clientA.GetAsync($"/personal/conversations/{conversation.Id}")).StatusCode);
                 Assert.Empty((await clientB.GetFromJsonAsync<PersonalConversation[]>("/personal/conversations"))!);
                 Assert.Equal(HttpStatusCode.NotFound, (await clientB.GetAsync($"/personal/conversations/{conversation.Id}")).StatusCode);
+                var messages = $"/personal/conversations/{conversation.Id}/messages";
+                var csrfB = await clientB.GetFromJsonAsync<CsrfResult>("/csrf");
+                clientB.DefaultRequestHeaders.Add("Origin", "https://hic.example.test");
+                clientB.DefaultRequestHeaders.Add(HicUserSession.CsrfHeaderName, csrfB!.Token);
+                Assert.Equal(HttpStatusCode.NotFound, (await clientB.GetAsync(messages)).StatusCode);
+                Assert.Equal(HttpStatusCode.NotFound,
+                    (await clientB.PostAsJsonAsync(messages, new { text = "intrusion" })).StatusCode);
+                Assert.Equal(HttpStatusCode.BadRequest,
+                    (await clientA.PostAsJsonAsync(messages, new { text = "   " })).StatusCode);
+                var messageResponse = await clientA.PostAsJsonAsync(messages, new { text = "  My private note  ", ownerId = b.Id });
+                Assert.Equal(HttpStatusCode.Created, messageResponse.StatusCode);
+                var readBack = await clientA.GetFromJsonAsync<MessageResult[]>(messages);
+                Assert.Single(readBack!);
+                Assert.Equal("My private note", readBack![0].Text);
+                var newSession = Guid.NewGuid();
+                await sessions.CreateAsync(newSession, a.Id, DateTime.UtcNow.AddMinutes(10));
+                using var relogin = new HttpClient(new HttpClientHandler { UseCookies = true }) { BaseAddress = new Uri(address) };
+                await relogin.GetAsync($"/test-login/{a.Id}/{newSession}");
+                Assert.Equal("My private note", (await relogin.GetFromJsonAsync<MessageResult[]>(messages))!.Single().Text);
                 await sessions.RevokeAsync(aSession);
                 Assert.Equal(HttpStatusCode.Unauthorized, (await clientA.GetAsync($"/personal/conversations/{conversation.Id}")).StatusCode);
+                Assert.Equal(HttpStatusCode.Unauthorized, (await clientA.GetAsync(messages)).StatusCode);
             }
             finally
             {
+                await db.ExecuteAsync("drop table if exists hic_personal_conversation_messages restrict;");
                 await db.ExecuteAsync("drop table if exists hic_personal_conversations restrict;");
                 await db.ExecuteAsync("drop table if exists hic_user_sessions restrict;");
                 await db.ExecuteAsync("drop table if exists user_identities restrict;");
@@ -137,4 +165,5 @@ public class PersonalConversationHttpTests
     }
 
     private sealed record CsrfResult(string Token);
+    private sealed record MessageResult(Guid Id, string Text, DateTime CreatedAtUtc);
 }
