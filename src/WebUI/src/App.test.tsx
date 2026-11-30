@@ -52,6 +52,50 @@ describe('dashboard', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Close detail' }));
     expect(screen.getByRole('heading', { level: 1, name: 'Tasks' })).toHaveFocus();
   });
+  it('clears the previous detail and focuses the new detail while it loads', async () => {
+    const second = { ...item, id: '11234567-89ab-cdef-0123-456789abcdef', title: 'Second task', result: 'Second result' };
+    let resolveSecond!: (value: typeof second) => void;
+    const secondResponse = new Promise<typeof second>(resolve => { resolveSecond = resolve; });
+    vi.mocked(api.tasks).mockResolvedValue([item, second]);
+    vi.mocked(api.task).mockImplementation(id => id === item.id ? Promise.resolve(item) : secondResponse);
+
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Actual task' }));
+    expect(await screen.findByText('Actual result')).toBeInTheDocument();
+
+    const secondButton = screen.getByRole('button', { name: 'Second task' });
+    secondButton.focus();
+    fireEvent.click(secondButton);
+    expect(screen.queryByText('Actual result')).not.toBeInTheDocument();
+    expect(screen.getByText('Loading task detail…')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Task detail' })).toHaveFocus();
+
+    await act(async () => { resolveSecond(second); });
+    expect(screen.getByText('Second result')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Second task' })).toHaveFocus();
+  });
+  it('ignores a late response from the previously selected task', async () => {
+    const second = { ...item, id: '11234567-89ab-cdef-0123-456789abcdef', title: 'Second task', result: 'Second result' };
+    let resolveFirst!: (value: typeof item) => void;
+    let resolveSecond!: (value: typeof second) => void;
+    const firstResponse = new Promise<typeof item>(resolve => { resolveFirst = resolve; });
+    const secondResponse = new Promise<typeof second>(resolve => { resolveSecond = resolve; });
+    vi.mocked(api.tasks).mockResolvedValue([item, second]);
+    vi.mocked(api.task).mockImplementation(id => id === item.id ? firstResponse : secondResponse);
+
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Actual task' }));
+    const secondButton = screen.getByRole('button', { name: 'Second task' });
+    secondButton.focus();
+    fireEvent.click(secondButton);
+    await act(async () => { resolveSecond(second); });
+    expect(screen.getByText('Second result')).toBeInTheDocument();
+
+    await act(async () => { resolveFirst(item); });
+    expect(screen.queryByText('Actual result')).not.toBeInTheDocument();
+    expect(screen.getByText('Second result')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Second task' })).toHaveFocus();
+  });
   it('shows actual plans and read-only placeholders without action buttons', async () => {
     vi.mocked(api.plans).mockResolvedValue([{ id: item.id, projectKey: null, requestTitle: 'Actual plan',
       requestDescription: null, status: 'Proposed', planSummary: 'Actual summary',
