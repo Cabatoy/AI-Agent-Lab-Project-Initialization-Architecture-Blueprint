@@ -3,7 +3,7 @@
 ## Yönetici özeti
 
 Bu değişiklik doğrulama çekirdeği, issue önizlemesi ve açık insan onayıyla
-Draft task oluşturma akışını içerir. Mevcut GitHub App kurulumunda yalnız
+Draft task oluşturma akışını içerir. Ayrı Issue reader yapılandırıldığında yalnız
 yetkili, **public** repository issue'ları desteklenir; private issue
 okuma **uygulanmamıştır**.
 Issue metni güvenilmeyen veridir; onay, yürütme veya yayın yetkisi değildir.
@@ -18,13 +18,20 @@ GitHub güncelleme zamanı ve SHA-256 digest içerir. Metin 16 KiB, başlık
 512 byte ile sınırlandırılır. İçerik, talimat olarak değil ham güvenilmeyen
 veri olarak korunur ve hiçbir log veya model istemine otomatik eklenmez.
 
-Önizleme endpoint'i operator oturumunu doğrular, mevcut GitHub App broker ile
-kurulu repository kimliğini doğrular, yalnız public repository'ye GET yapar ve
-yanıt öncesinde oturumu yeniden kontrol eder. Private repository için issue
-isteği göndermeden fail-closed döner. Mevcut broker yayın için kapsamlandırılmış
-token kullanır; endpoint yalnız GET gönderir, ayrı read-only credential broker
-henüz yoktur. Yetkiler genişletilmez ve private issue okuma yetkisi kullanıcı
-onayı ve ayrı güvenlik incelemesi olmadan eklenmemelidir.
+Önizleme endpoint'i operator oturumunu doğrular; ayrı Issue reader üzerinden
+repository kimliğini doğrular, yalnız public repository'ye GET yapar ve yanıt
+öncesinde oturumu yeniden kontrol eder. Reader yapılandırılmamışsa üç issue
+endpoint'i 503 döner; publisher kimlik bilgilerine geri dönüş yapılmaz.
+Private repository için issue isteği göndermeden fail-closed döner.
+
+Reader bağımsız `HIC_GITHUB_ISSUE_APP_ID`,
+`HIC_GITHUB_ISSUE_INSTALLATION_ID`, `HIC_GITHUB_ISSUE_PRIVATE_KEY_PATH`,
+`HIC_GITHUB_ISSUE_REPOSITORY_ID` ve `HIC_GITHUB_ISSUE_REPOSITORY` ayarlarını
+kullanır. App, installation ve üretilen token izinleri tam olarak `issues:read`
+ve `metadata:read` olmalı; farklı veya yazma izinleri reddedilir. Installation
+yalnız belirtilen repository'yi kapsamalıdır. Bu kod ayrı bir App kurulumu veya
+gerçek erişimin doğrulandığı anlamına gelmez; private issue okuma ayrıca insan
+onayı ve güvenlik incelemesi gerektirir.
 
 Operatör başlık ve açıklamayı düzenler, önce tam Draft önizlemesini görür,
 ardından ayrı düğmeyle onaylar. Sunucu önizleme ve onayda issue'yu yeniden
@@ -41,7 +48,7 @@ kontrolleriyle iletir; confirm boş gövde dışında girdi kabul etmez.
 
 Manuel `011-github-issue-import.sql` migration'ı yalnız yedek ve ayrı açık
 onayla uygulanabilir; startup sırasında çalıştırılmaz. Migration yoksa import
-503 ile kapanır; issue önizlemesi kullanılabilir. İzole sentetik PostgreSQL ve
+503 ile kapanır; reader yapılandırılmışsa issue önizlemesi kullanılabilir. İzole sentetik PostgreSQL ve
 HTTP testleri gerçek operatör onayı, gerçek GitHub veya browser kanıtı değildir.
 Oturumlar süreçte tutulduğundan API restart sonrası yeniden login gerekir;
 durable import audit ve dedup veritabanındadır. Runtime limitleri, özel issue
