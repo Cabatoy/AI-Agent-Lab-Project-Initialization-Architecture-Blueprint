@@ -196,6 +196,7 @@ public class PasswordRecoveryBrowserTests
                 await bobPage.GetByLabel("Task title").FillAsync("Bob private draft");
                 await bobPage.GetByRole(AriaRole.Button, new() { Name = "Create personal draft" }).ClickAsync();
                 await Assertions.Expect(bobPage.GetByRole(AriaRole.Button, new() { Name = "Bob private draft" })).ToBeVisibleAsync();
+                var bobTaskId = await bobPage.EvaluateAsync<string>("async () => (await (await fetch('/api/personal/tasks')).json())[0].id");
                 await alicePage.ReloadAsync();
                 await Assertions.Expect(alicePage.GetByRole(AriaRole.Button, new() { Name = "Alice private draft" })).ToBeVisibleAsync();
                 await Assertions.Expect(alicePage.GetByRole(AriaRole.Button, new() { Name = "Bob private draft" })).ToHaveCountAsync(0);
@@ -281,9 +282,33 @@ public class PasswordRecoveryBrowserTests
                 await carolPage.GetByRole(AriaRole.Button, new() { Name = "Refresh session" }).ClickAsync();
                 await Assertions.Expect(carolPage.GetByText("carol@example.test")).ToBeVisibleAsync();
 
+                phase = "verifying third-account personal resource isolation";
+                await Assertions.Expect(carolPage.GetByText("No personal tasks yet.")).ToBeVisibleAsync();
+                await Assertions.Expect(carolPage.GetByText("No personal conversations yet.")).ToBeVisibleAsync();
+                Assert.Equal(0, await carolPage.EvaluateAsync<int>(
+                    "async () => { const response = await fetch('/api/personal/tasks'); return response.ok ? (await response.json()).length : -1; }"));
+                Assert.Equal(0, await carolPage.EvaluateAsync<int>(
+                    "async () => { const response = await fetch('/api/personal/conversations'); return response.ok ? (await response.json()).length : -1; }"));
+                foreach (var taskId in new[] { aliceTaskId, bobTaskId })
+                    Assert.Equal(404, await carolPage.EvaluateAsync<int>(
+                        "async id => (await fetch('/api/personal/tasks/' + id)).status", taskId));
+                foreach (var conversationId in new[] { aliceConversationId, bobConversationId })
+                    Assert.Equal(404, await carolPage.EvaluateAsync<int>(
+                        "async id => (await fetch('/api/personal/conversations/' + id)).status", conversationId));
+
                 phase = "verifying independent sessions after third-account sign-out";
                 await carolPage.GetByRole(AriaRole.Button, new() { Name = "Sign out" }).ClickAsync();
                 await Assertions.Expect(carolPage.GetByRole(AriaRole.Heading, new() { Name = "Sign in to HIC" })).ToBeVisibleAsync();
+                Assert.Equal(401, await carolPage.EvaluateAsync<int>(
+                    "async () => (await fetch('/api/personal/tasks')).status"));
+                Assert.Equal(401, await carolPage.EvaluateAsync<int>(
+                    "async () => (await fetch('/api/personal/conversations')).status"));
+                foreach (var taskId in new[] { aliceTaskId, bobTaskId })
+                    Assert.Equal(401, await carolPage.EvaluateAsync<int>(
+                        "async id => (await fetch('/api/personal/tasks/' + id)).status", taskId));
+                foreach (var conversationId in new[] { aliceConversationId, bobConversationId })
+                    Assert.Equal(401, await carolPage.EvaluateAsync<int>(
+                        "async id => (await fetch('/api/personal/conversations/' + id)).status", conversationId));
                 await carolPage.ReloadAsync();
                 await Assertions.Expect(carolPage.GetByRole(AriaRole.Heading, new() { Name = "Sign in to HIC" })).ToBeVisibleAsync();
                 await recoveryPage.GetByRole(AriaRole.Button, new() { Name = "Refresh session" }).ClickAsync();
