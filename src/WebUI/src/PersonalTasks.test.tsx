@@ -13,6 +13,7 @@ it('creates, lists and opens an account task without calling the shared preview 
     const url = String(input);
     if (url === '/api/auth/session') return Response.json({ authenticated: true, user });
     if (url === '/api/account/me') return Response.json(user);
+    if (url === '/api/personal/conversations') return Response.json([]);
     if (url === '/api/auth/csrf') return Response.json({ requestToken: 'csrf-token' });
     if (url === '/api/personal/tasks' && options?.method === 'POST') {
       expect(options.credentials).toBe('include');
@@ -42,6 +43,7 @@ it('clears task content and returns to sign in on an expired personal request', 
     const url = String(input);
     if (url === '/api/auth/session') return Response.json({ authenticated: true, user });
     if (url === '/api/account/me') return Response.json(user);
+    if (url === '/api/personal/conversations') return Response.json([]);
     if (url === '/api/personal/tasks') return expired ? new Response('', { status: 401 }) : Response.json([task]);
     throw new Error(`Unexpected request: ${url}`);
   }));
@@ -60,6 +62,7 @@ it('clears an idle workspace when session verification detects revocation on foc
     if (url === '/api/auth/session') return Response.json(revoked
       ? { authenticated: false, user: null } : { authenticated: true, user });
     if (url === '/api/account/me') return Response.json(user);
+    if (url === '/api/personal/conversations') return Response.json([]);
     if (url === '/api/personal/tasks') return Response.json([task]);
     throw new Error(`Unexpected request: ${url}`);
   }));
@@ -76,6 +79,7 @@ it('blocks repeat creation after an uncertain result until the list is refreshed
     const url = String(input);
     if (url === '/api/auth/session') return Response.json({ authenticated: true, user });
     if (url === '/api/account/me') return Response.json(user);
+    if (url === '/api/personal/conversations') return Response.json([]);
     if (url === '/api/auth/csrf') return Response.json({ requestToken: 'csrf-token' });
     if (url === '/api/personal/tasks' && options?.method === 'POST') throw new TypeError('connection interrupted');
     if (url === '/api/personal/tasks') return Response.json([]);

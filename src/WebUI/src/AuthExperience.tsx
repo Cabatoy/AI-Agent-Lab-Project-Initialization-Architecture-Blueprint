@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { api, ApiError, type HicAccount } from './api';
 import { PasswordRecovery } from './PasswordRecovery';
 import { PersonalTasks } from './PersonalTasks';
+import { PersonalConversations } from './PersonalConversations';
 
 const signInLocales = {
   en: {
@@ -229,6 +230,7 @@ export function AuthExperience({ onOpenPreview }: { onOpenPreview: () => void })
           </button>
         </div>
         <PersonalTasks key={account.id} onSessionEnded={sessionEnded} />
+        <PersonalConversations key={`conversations:${account.id}`} onSessionEnded={sessionEnded} />
       </> : <div lang={locale}>
         <label htmlFor="hic-sign-in-language">{copy.language}</label>{' '}
         <select id="hic-sign-in-language" value={locale} onChange={event => changeLocale(event.target.value)}>

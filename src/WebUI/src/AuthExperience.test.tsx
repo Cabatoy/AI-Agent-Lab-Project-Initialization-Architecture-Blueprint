@@ -12,6 +12,8 @@ vi.mock('./api', async (importOriginal) => {
       currentUser: vi.fn(),
       login: vi.fn(),
       logout: vi.fn(),
+      personalTasks: vi.fn(),
+      personalConversations: vi.fn(),
     },
   };
 });
@@ -29,6 +31,8 @@ beforeEach(() => {
   vi.mocked(api.currentUser).mockResolvedValue(null);
   vi.mocked(api.login).mockResolvedValue(undefined);
   vi.mocked(api.logout).mockResolvedValue(undefined);
+  vi.mocked(api.personalTasks).mockResolvedValue([]);
+  vi.mocked(api.personalConversations).mockResolvedValue([]);
 });
 afterEach(() => {
   cleanup();
