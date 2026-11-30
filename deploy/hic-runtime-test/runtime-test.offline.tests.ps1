@@ -63,6 +63,9 @@ Test-Case 'Legacy start rejects R2 before Podman access' {
 Test-Case 'Missing migration rejected' {
     Expect-Error { Get-SchemaBundle $sourcePath ($migrationPath + '.missing') $versionPath $outboxMigrationPath } 'migration/version source missing'
 }
+Test-Case 'Missing outbox migration rejected' {
+    Expect-Error { Get-SchemaBundle $sourcePath $migrationPath $versionPath ($outboxMigrationPath + '.missing') } 'migration/version source missing'
+}
 Test-Case 'Unsupported initializer rejected without schema inference' {
     Expect-Error { Get-SchemaBundle $versionPath $migrationPath $versionPath $outboxMigrationPath } 'Base initializer must be unique'
 }
@@ -190,6 +193,12 @@ Test-Case 'Actual schema-v2 verifier rejects missing version or constraints' {
     function Invoke-Sql { return 'invalid' }
     Expect-Error { Assert-SchemaV2 } 'Schema v2 version/columns/constraints/index'
 }
+Test-Case 'Actual schema-v5 verifier rejects invalid schema' {
+    function Invoke-Sql { return 'schema-v5-ok' }
+    Assert-SchemaV5
+    function Invoke-Sql { return 'invalid' }
+    Expect-Error { Assert-SchemaV5 } 'Schema v5 outbox table/index'
+}
 Test-Case 'Application guard rejects even stopped containers' {
     $containers = @{}
     Assert-NoApplications
@@ -205,6 +214,7 @@ $sqlCalls = 0
 $unexpectedTables = $false
 $badIdentity = $false
 $badSchema = $false
+$badOutboxSchema = $false
 function Save-State { $events.Add("state:$($state.stage)") }
 function Assert-DependencyIdentity {
     $events.Add('ownership')
@@ -237,7 +247,7 @@ function Assert-SchemaV2 {
 }
 function Assert-SchemaV5 {
     $events.Add('v5-verified')
-    Assert-True (-not $badSchema) 'Schema v5 verification failed'
+    Assert-True (-not $badOutboxSchema) 'Schema v5 verification failed'
 }
 function Invoke-Compose {
     param([string[]]$Arguments)
@@ -257,7 +267,7 @@ Test-Case 'Start API gates schema before build and never starts Worker' {
     Start-PreparedApi
     Assert-True (($events -join ',') -eq 'ownership,no-apps,database-identity,v2-verified,v5-verified,state:api-starting,compose:build control-plane agent-worker,compose:up -d --no-build --no-deps control-plane,api-health,state:api-ready') 'Wrong API sequence.'
 }
-foreach ($failure in @(1, 2)) {
+foreach ($failure in @(1, 2, 3)) {
     Test-Case "Unknown SQL outcome at transaction $failure cannot retry" {
         $state = New-TestState 'dependencies-ready'
         $script:sqlCalls = 0
@@ -292,6 +302,14 @@ Test-Case 'Invalid v2 blocks API build/start' {
     $events.Clear()
     $badSchema = $true
     try { Expect-Error { Start-PreparedApi } 'Schema v2 verification failed' } finally { $badSchema = $false }
+    Assert-True (@($events | Where-Object { $_ -like 'compose:*' }).Count -eq 0) 'Application started before schema verification.'
+}
+Test-Case 'Invalid v5 blocks API build/start' {
+    $state = New-TestState 'schema-ready'
+    $events.Clear()
+    $badOutboxSchema = $true
+    try { Expect-Error { Start-PreparedApi } 'Schema v5 verification failed' } finally { $badOutboxSchema = $false }
+    Assert-True ($state.stage -eq 'schema-ready') 'State mutated before schema verification.'
     Assert-True (@($events | Where-Object { $_ -like 'compose:*' }).Count -eq 0) 'Application started before schema verification.'
 }
 Test-Case 'Unknown API startup outcome prevents automatic retry' {
