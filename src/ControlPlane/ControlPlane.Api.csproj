@@ -19,6 +19,7 @@
     <EmbeddedResource Include="Migrations\011-local-credentials.sql" LogicalName="LocalCredentialMigration" />
     <EmbeddedResource Include="Migrations\012-hic-user-sessions.sql" LogicalName="HicUserSessionMigration" />
     <EmbeddedResource Include="Migrations\013-password-reset-tokens.sql" LogicalName="HicPasswordResetMigration" />
+    <EmbeddedResource Include="Migrations\014-personal-tasks.sql" LogicalName="PersonalTaskMigration" />
   </ItemGroup>
 
   <ItemGroup>

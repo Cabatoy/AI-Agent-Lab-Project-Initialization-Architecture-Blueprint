@@ -1,0 +1,140 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Security.Claims;
+using Dapper;
+using Microsoft.AspNetCore.Antiforgery;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace ControlPlane.Api.Tests;
+
+public class PersonalTaskHttpTests
+{
+    [Fact]
+    public async Task AnonymousRequestsAreRejectedWithoutAccessingDatabase()
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.Services.AddAntiforgery();
+        builder.Services.AddAuthentication(HicUserSession.Scheme).AddCookie(HicUserSession.Scheme, options =>
+            options.Events.OnRedirectToLogin = context =>
+            {
+                context.Response.StatusCode = 401;
+                return Task.CompletedTask;
+            });
+        builder.Services.AddAuthorization(options => options.AddPolicy("HicUser", policy =>
+            policy.AddAuthenticationSchemes(HicUserSession.Scheme).RequireAuthenticatedUser()));
+        await using var app = builder.Build();
+        app.UseRouting();
+        app.UseAuthentication();
+        app.UseAuthorization();
+        PersonalTaskEndpoints.Map(app, "invalid", "https://hic.example.test");
+        await app.StartAsync();
+        var address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
+        using var client = new HttpClient { BaseAddress = new Uri(address) };
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/personal/tasks")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync($"/personal/tasks/{Guid.NewGuid()}")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized,
+            (await client.PostAsJsonAsync("/personal/tasks", new { title = "task" })).StatusCode);
+    }
+
+    [PostgresFact]
+    public async Task SessionsCanOnlyCreateListAndReadTheirOwnTasks()
+    {
+        await TaskTransitionPostgresTests.WithDatabase(async (cs, db, legacyId) =>
+        {
+            try
+            {
+                await db.ExecuteAsync(UserIdentitySchema.MigrationSql);
+                await db.ExecuteAsync(HicUserSessionSchema.MigrationSql);
+                await db.ExecuteAsync(PersonalTaskSchema.MigrationSql);
+                var a = Assert.IsType<UserIdentity>((await UserIdentityStore.CreateAsync(cs, "alice@example.test", "alice")).Identity);
+                var b = Assert.IsType<UserIdentity>((await UserIdentityStore.CreateAsync(cs, "bob@example.test", "bob")).Identity);
+                var sessions = new HicUserSessionStore(cs);
+                var aSession = Guid.NewGuid();
+                var bSession = Guid.NewGuid();
+                await sessions.CreateAsync(aSession, a.Id, DateTime.UtcNow.AddMinutes(10));
+                await sessions.CreateAsync(bSession, b.Id, DateTime.UtcNow.AddMinutes(10));
+
+                var builder = WebApplication.CreateBuilder();
+                builder.WebHost.UseUrls("http://127.0.0.1:0");
+                builder.Services.AddAntiforgery(options => options.HeaderName = HicUserSession.CsrfHeaderName);
+                builder.Services.AddAuthentication(HicUserSession.Scheme).AddCookie(HicUserSession.Scheme, options =>
+                {
+                    options.Events.OnValidatePrincipal = async context =>
+                    {
+                        if (!HicUserSessionStore.TryGetSession(context.Principal!, out var session, out var user) ||
+                            !await sessions.IsActiveAsync(session, user))
+                            context.RejectPrincipal();
+                    };
+                    options.Events.OnRedirectToLogin = context =>
+                    {
+                        context.Response.StatusCode = 401;
+                        return Task.CompletedTask;
+                    };
+                });
+                builder.Services.AddAuthorization(options => options.AddPolicy("HicUser", policy =>
+                    policy.AddAuthenticationSchemes(HicUserSession.Scheme).RequireAuthenticatedUser()));
+                await using var app = builder.Build();
+                app.UseRouting();
+                app.UseAuthentication();
+                app.UseAuthorization();
+                app.MapGet("/test-login/{user:guid}/{session:guid}", async (HttpContext context, Guid user, Guid session) =>
+                {
+                    var principal = new ClaimsPrincipal(new ClaimsIdentity(
+                    [
+                        new Claim(ClaimTypes.NameIdentifier, user.ToString()),
+                        new Claim(HicUserSession.SessionClaim, session.ToString())
+                    ], HicUserSession.Scheme));
+                    await context.SignInAsync(HicUserSession.Scheme, principal);
+                });
+                app.MapGet("/csrf", (HttpContext context, IAntiforgery antiforgery) =>
+                    Results.Ok(new { token = antiforgery.GetAndStoreTokens(context).RequestToken }));
+                PersonalTaskEndpoints.Map(app, cs, "https://hic.example.test");
+                await app.StartAsync();
+                var address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
+                using var clientA = new HttpClient(new HttpClientHandler { UseCookies = true }) { BaseAddress = new Uri(address) };
+                using var clientB = new HttpClient(new HttpClientHandler { UseCookies = true }) { BaseAddress = new Uri(address) };
+                using var anonymous = new HttpClient { BaseAddress = new Uri(address) };
+                Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.GetAsync("/personal/tasks")).StatusCode);
+                await clientA.GetAsync($"/test-login/{a.Id}/{aSession}");
+                await clientB.GetAsync($"/test-login/{b.Id}/{bSession}");
+                clientA.DefaultRequestHeaders.Add("Origin", "https://attacker.example.test");
+                Assert.Equal(HttpStatusCode.Forbidden,
+                    (await clientA.PostAsJsonAsync("/personal/tasks", new { title = "task" })).StatusCode);
+                clientA.DefaultRequestHeaders.Remove("Origin");
+                clientA.DefaultRequestHeaders.Add("Origin", "https://hic.example.test");
+                Assert.Equal(HttpStatusCode.BadRequest,
+                    (await clientA.PostAsJsonAsync("/personal/tasks", new { title = "task" })).StatusCode);
+                var csrf = await clientA.GetFromJsonAsync<CsrfResult>("/csrf");
+                clientA.DefaultRequestHeaders.Add(HicUserSession.CsrfHeaderName, csrf!.Token);
+
+                var created = await clientA.PostAsJsonAsync("/personal/tasks",
+                    new { title = "Alice task", description = "Private", ownerId = b.Id });
+                Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+                var task = await created.Content.ReadFromJsonAsync<PersonalTask>();
+                Assert.NotNull(task);
+                Assert.Contains((await clientA.GetFromJsonAsync<PersonalTask[]>("/personal/tasks"))!, x => x.Id == task.Id);
+                Assert.Equal(HttpStatusCode.OK, (await clientA.GetAsync($"/personal/tasks/{task.Id}")).StatusCode);
+                Assert.Empty((await clientB.GetFromJsonAsync<PersonalTask[]>("/personal/tasks"))!);
+                Assert.Equal(HttpStatusCode.NotFound, (await clientB.GetAsync($"/personal/tasks/{task.Id}")).StatusCode);
+                Assert.Equal(HttpStatusCode.NotFound, (await clientA.GetAsync($"/personal/tasks/{legacyId}")).StatusCode);
+                await sessions.RevokeAsync(aSession);
+                Assert.Equal(HttpStatusCode.Unauthorized, (await clientA.GetAsync($"/personal/tasks/{task.Id}")).StatusCode);
+            }
+            finally
+            {
+                await db.ExecuteAsync("drop table if exists hic_personal_tasks restrict;");
+                await db.ExecuteAsync("drop table if exists hic_user_sessions restrict;");
+                await db.ExecuteAsync("drop table if exists user_identities restrict;");
+            }
+        });
+    }
+
+    private sealed record CsrfResult(string Token);
+}
