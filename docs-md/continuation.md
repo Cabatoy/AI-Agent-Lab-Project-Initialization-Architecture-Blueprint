@@ -7,6 +7,21 @@ Bu belge yeni bir checkout veya Copilot sohbeti için kısa ve kalıcı handoff 
 Aşağıdaki R1 durum/eksik/öneri kayıtları tarihsel checkpoint'tir; güncel R2
 kanıtı ve sınırları için bu bağlantıyı esas alın. Bu not yeni runtime izni değildir.
 
+## #149 Üçüncü Hesap İzolasyonu — 30 Kasım 2026
+
+- Bağımsız `cahatayozdemir-hic-carol-isolation-tests` dalındaki test commit'i
+  `ae5548a0f429ddc168ac1032b73ebbec03c7dcaf`, Carol'ın kişisel task ve
+  conversation listelerinin boş olduğunu, Alice ve Bob'un her iki kaynak
+  detayına erişiminin 404 döndüğünü ve logout sonrası kişisel liste/detay
+  endpoint'lerinin 401 döndüğünü mevcut Chromium fixture'ında sınar.
+- Bu commit için [CI çalışması](https://github.com/Cabatoy/AI-Agent-Lab-Project-Initialization-Architecture-Blueprint/actions/runs/46459817877)
+  başarılıdır: disposable Chromium/PostgreSQL/Redis işi 1 geçti, 0 atlandı;
+  ayrı PostgreSQL işi 204 geçti, tarayıcı testi orada 1 atlandı. Yerel
+  servislere veya mevcut veritabanına dokunulmadı.
+- Bu kanıt yalnızca söz konusu dilime aittir; dalın main'e alındığını veya
+  #149'un tamamlandığını göstermez. Run history, memory ve legacy migration
+  kapsamları açık kalır.
+
 ## Kanonik Kaynak Yerleşimi
 
 - Uygulama kaynakları `src/ControlPlane`, `src/AgentWorker`, `src/NativeHost`,
