@@ -185,11 +185,13 @@ export function AuthExperience({ onOpenPreview }: { onOpenPreview: () => void })
           Forgot password?
         </button>
       </>}
-      {status !== 'logout-unconfirmed' && operation !== 'logout' && <aside className="auth-preview-note" aria-label="Developer preview boundary">
-        <strong>Developer preview is separate and not private.</strong>
-        <p>Legacy tasks, plans, Command Center and local tools are unprotected and not scoped to user accounts.</p>
-        <button className="text-button" type="button" onClick={onOpenPreview}>Open developer preview</button>
-      </aside>}
+      <aside className="auth-preview-note" aria-label="Developer preview boundary">
+        {status !== 'logout-unconfirmed' && operation !== 'logout' && <>
+          <strong>Developer preview is separate and not private.</strong>
+          <p>Legacy tasks, plans, Command Center and local tools are unprotected and not scoped to user accounts.</p>
+          <button className="text-button" type="button" onClick={onOpenPreview}>Open developer preview</button>
+        </>}
+      </aside>
       <p className="auth-footer">Signing in does not make legacy preview routes user-scoped.</p>
     </section>
   </main>;
