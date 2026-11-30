@@ -263,7 +263,8 @@ public class PasswordRecoveryBrowserTests
                 phase = "expiring Alice's synthetic session";
                 Assert.Equal(1, await db.ExecuteAsync(@"
                     update hic_user_sessions
-                    set expires_at_utc = now() - interval '1 minute'
+                    set created_at_utc = now() - interval '2 minutes',
+                        expires_at_utc = now() - interval '1 minute'
                     where user_id = @UserId and revoked_at_utc is null;",
                     new { UserId = alice.Id }));
                 phase = "revalidating Alice's expired session";
