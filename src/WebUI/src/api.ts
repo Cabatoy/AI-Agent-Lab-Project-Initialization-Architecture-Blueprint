@@ -4,6 +4,7 @@ export type { CreateTaskInput } from './limits';
 export interface Health { status: string; service: string }
 export interface HicAccount { id: string; email: string; username: string }
 export interface PersonalTask { id: string; title: string; description: string; createdAtUtc: string }
+export interface PersonalConversation { id: string; title: string; createdAtUtc: string }
 export interface NativeWorkspaceInspection {
   action: 'workspace.inspect';
   runId: string;
@@ -136,6 +137,8 @@ const task: Guard<Task> = (v): v is Task => object(v) && guid(v.id) && str(v.tit
   nullable(v.result) && nullable(v.errorMessage) && date(v.createdAtUtc) && date(v.updatedAtUtc);
 const personalTask: Guard<PersonalTask> = (v): v is PersonalTask => object(v) && guid(v.id) &&
   str(v.title) && str(v.description) && date(v.createdAtUtc);
+const personalConversation: Guard<PersonalConversation> = (v): v is PersonalConversation => object(v) &&
+  guid(v.id) && str(v.title) && date(v.createdAtUtc);
 const plan: Guard<Plan> = (v): v is Plan => object(v) && guid(v.id) && nullable(v.projectKey) &&
   str(v.requestTitle) && nullable(v.requestDescription) && str(v.status) && str(v.planSummary) &&
   date(v.createdAtUtc) && date(v.updatedAtUtc);
@@ -376,6 +379,38 @@ async function createPersonalTask(title: string, description: string): Promise<P
   }
 }
 
+async function personalConversations(): Promise<PersonalConversation[]> {
+  const result = await authRequest('/personal/conversations', 'GET', 200);
+  if (!list(personalConversation)(result))
+    throw new ApiError('invalid', 'Personal conversation list has an unexpected format.');
+  return result;
+}
+
+async function personalConversationDetail(id: string): Promise<PersonalConversation> {
+  if (!guid(id)) throw new ApiError('invalid', 'Invalid personal conversation identifier.');
+  const result = await authRequest(`/personal/conversations/${id}`, 'GET', 200);
+  if (!personalConversation(result) || result.id.toLowerCase() !== id.toLowerCase())
+    throw new ApiError('invalid', 'Personal conversation response has an unexpected format.');
+  return result;
+}
+
+async function createPersonalConversation(title: string): Promise<PersonalConversation> {
+  if (!title.trim() || title.length > 200 ||
+      new TextEncoder().encode(JSON.stringify({ title })).length > 4096)
+    throw new ApiError('invalid', 'Enter a conversation title of at most 200 characters within the request size limit.');
+  const csrf = await getCsrfToken();
+  try {
+    const result = await authRequest('/personal/conversations', 'POST', 201, { title }, csrf);
+    if (!personalConversation(result))
+      throw new ApiError('invalid', 'Personal conversation response has an unexpected format.');
+    return result;
+  } catch (reason) {
+    if (reason instanceof ApiError && (reason.kind !== 'http' || (reason.status !== undefined && reason.status >= 500)))
+      throw new ApiError(reason.kind, 'Conversation creation could not be confirmed. Refresh the list before trying again.', reason.status, true);
+    throw reason;
+  }
+}
+
 async function localRunnerRequest<T>(
   path: string, guard: Guard<T>, token: string, method: 'GET' | 'POST',
   body?: unknown, expectedStatus = 200, timeoutMs = 15000,
@@ -466,6 +501,9 @@ export const api = {
   currentUser,
   personalTasks,
   personalTaskDetail,
+  personalConversations,
+  personalConversationDetail,
+  createPersonalConversation,
   createPersonalTask,
   login,
   logout,

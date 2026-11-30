@@ -83,12 +83,12 @@ jobs:
             -c 'CREATE ROLE hic_r1_test_runner LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE;' \
             -c 'CREATE DATABASE hic_r1_tests OWNER hic_r1_test_runner;' \
             -c "COMMENT ON DATABASE hic_r1_tests IS 'HIC:R1:dedicated-integration:v1';"
-      - name: Verify real browser password recovery
+      - name: Verify real browser password recovery and personal conversations
         env:
           HIC_BROWSER_ACCEPTANCE: '1'
           HIC_BROWSER_TEST_REDIS: '127.0.0.1:26379'
           HIC_R1_TEST_POSTGRES: 'Host=127.0.0.1;Port=25444;Database=hic_r1_tests;Username=hic_r1_test_runner'
-        run: dotnet test tests/ControlPlane.Api.Tests/ControlPlane.Api.Tests.csproj -c Release --no-build --filter FullyQualifiedName~BrowserResetRevokesOwnerSessionAndPreservesSecondAccount
+        run: dotnet test tests/ControlPlane.Api.Tests/ControlPlane.Api.Tests.csproj -c Release --no-build --filter FullyQualifiedName~BrowserResetAndPersonalConversationsRespectAccountSessions
       - name: Stop only disposable browser fixture services
         if: always()
         run: |

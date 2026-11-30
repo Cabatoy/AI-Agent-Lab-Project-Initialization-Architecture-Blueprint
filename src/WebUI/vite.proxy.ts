@@ -5,6 +5,7 @@ import { COMMAND_CENTER_HEADER, COMMAND_CENTER_HEADER_VALUE, MAX_REQUEST_BYTES, 
 const readPath = /^\/api\/(?:health|tasks|plans|diagnostics\/local|tasks\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
 const userAuthPath = /^\/api\/(?:auth\/(?:csrf|session|login|logout|password\/(?:forgot|reset))|account\/me)$/;
 const personalTaskPath = /^\/api\/personal\/tasks(?:\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?$/i;
+const personalConversationPath = /^\/api\/personal\/conversations(?:\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?$/i;
 const createPath = '/api/tasks';
 const localRunnerPath = /^\/api\/local-runner\/(?:session|capabilities|tasks\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/(?:intent|approve)|runs\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:\/execute)?)$/i;
 const UPSTREAM_TIMEOUT_MS = 8000;
@@ -138,9 +139,10 @@ async function userAuthRequest(
   const isForgot = req.method === 'POST' && path === '/api/auth/password/forgot';
   const isReset = req.method === 'POST' && path === '/api/auth/password/reset';
   const isPersonalCreate = req.method === 'POST' && path === '/api/personal/tasks';
+  const isConversationCreate = req.method === 'POST' && path === '/api/personal/conversations';
   const isPersonal = personalTaskPath.test(path);
   const forwardedProto = origin.startsWith('https://') ? 'https' : 'http';
-  if ((!isGet && !isLogin && !isLogout && !isForgot && !isReset && !isPersonalCreate) ||
+  if ((!isGet && !isLogin && !isLogout && !isForgot && !isReset && !isPersonalCreate && !isConversationCreate) ||
       (isGet && (path === '/api/auth/password/forgot' || path === '/api/auth/password/reset')))
     return reject(res, 403, 'Authentication endpoint is not allowlisted.', true);
   if (header(req, 'proxy-authorization') !== undefined || header(req, 'authorization') !== undefined)
@@ -194,6 +196,15 @@ async function userAuthRequest(
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
     return reject(res, 400, 'Invalid authentication request.');
   const fields = parsed as Record<string, unknown>;
+  if (isConversationCreate) {
+    if (Object.keys(fields).length !== 1 || typeof fields.title !== 'string' ||
+        !fields.title.trim() || fields.title.length > 200)
+      return reject(res, 400, 'Invalid personal conversation request.');
+    forward(req, res, target, 'POST', path.slice(4), timeouts.upstreamTimeoutMs,
+      JSON.stringify({ title: fields.title }), undefined,
+      userAuthCookies(req), origin, csrfToken, false, forwardedProto);
+    return;
+  }
   if (isPersonalCreate) {
     if (Object.keys(fields).some(key => key !== 'title' && key !== 'description') ||
         typeof fields.title !== 'string' || !fields.title.trim() || fields.title.length > 200 ||
@@ -372,7 +383,7 @@ export function localApiProxy(value?: string, options: ProxyOptions = {}): Plugi
             (authority !== undefined && authority !== `127.0.0.1:${port}`))
           return reject(res, 403, 'Unexpected host.');
         const requestOrigin = header(req, 'origin');
-        if (userAuthPath.test(path) || personalTaskPath.test(path)) {
+        if (userAuthPath.test(path) || personalTaskPath.test(path) || personalConversationPath.test(path)) {
           void userAuthRequest(req, res, target, origin, path, timeouts);
           return;
         }

@@ -121,6 +121,51 @@ describe('local development proxy', () => {
     expect(received).toEqual([]);
   });
 
+  it('only proxies conversation reads and bounded title-only creation with session cookies and CSRF', async () => {
+    const cookie = 'hic-user-session=synthetic; hic-antiforgery=synthetic; unrelated=private';
+    const path = '/api/personal/conversations';
+    for (const read of [path, `${path}/${created.id}`]) {
+      const response = await fetch(`${origin}${read}`, { headers: { origin, cookie } });
+      expect(response.status).toBe(200);
+      expect(response.headers.get('cache-control')).toBe('no-store');
+      expect(received.at(-1)?.url).toBe(read.slice(4));
+      expect(received.at(-1)?.headers.cookie).toBe('hic-user-session=synthetic; hic-antiforgery=synthetic');
+    }
+    const headers = { origin, cookie, 'content-type': 'application/json', 'x-hic-csrf': 'token' };
+    expect((await fetch(`${origin}${path}`, {
+      method: 'POST', headers, body: JSON.stringify({ title: 'Private conversation' }),
+    })).status).toBe(201);
+    expect(received.at(-1)).toMatchObject({ method: 'POST', url: '/personal/conversations',
+      body: '{"title":"Private conversation"}', headers: { origin, 'x-hic-csrf': 'token' } });
+    received.length = 0;
+    for (const body of [
+      { title: '' }, { title: '  ' }, { title: 'a'.repeat(201) },
+      { title: 'Private', description: '' }, { title: 'Private', ownerId: created.id },
+      { title: 'Private', ownerUserId: created.id }, { title: 'Private', owner_user_id: created.id },
+    ]) {
+      expect([400, 413]).toContain((await fetch(`${origin}${path}`, {
+        method: 'POST', headers, body: JSON.stringify(body),
+      })).status);
+    }
+    expect((await fetch(`${origin}${path}`, {
+      method: 'POST', headers, body: ' '.repeat(4096) + '{"title":"Private"}',
+    })).status).toBe(413);
+    for (const requestHeaders of [
+      { ...headers, origin: 'https://attacker.example' }, { ...headers, 'x-hic-csrf': '' },
+      { ...headers, authorization: '******' }, { ...headers, 'sec-fetch-site': 'cross-site' },
+    ])
+      expect((await fetch(`${origin}${path}`, { method: 'POST', headers: requestHeaders, body: '{"title":"Private"}' })).status).toBe(403);
+    for (const [method, suffix] of [
+      ['POST', `/${created.id}`], ['DELETE', ''], ['PATCH', ''], ['GET', '/bad'],
+      ['GET', '/'], ['GET', '?ownerId=synthetic'], ['GET', `/${created.id}/messages`],
+      ['POST', `/${created.id}/messages`], ['POST', `/${created.id}/execute`],
+    ])
+      expect((await fetch(`${origin}${path}${suffix}`, {
+        method, headers, ...(method === 'GET' ? {} : { body: '{"title":"Private"}' }),
+      })).status).toBe(403);
+    expect(received).toEqual([]);
+  });
+
   it('allows only GET reads and POST /api/tasks', async () => {
     const denied: [string, string][] = [
       ['PUT', '/api/tasks'], ['DELETE', '/api/tasks'], ['PATCH', '/api/tasks'], ['POST', '/api/plans'],
