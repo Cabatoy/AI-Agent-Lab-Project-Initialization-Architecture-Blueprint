@@ -118,7 +118,8 @@ var localOperatorSessions = LocalOperatorSessions.Create(
 
 var app = builder.Build();
 app.UseWhen(context => context.Request.Path.StartsWithSegments("/auth") ||
-    context.Request.Path.StartsWithSegments("/account"),
+    context.Request.Path.StartsWithSegments("/account") ||
+    context.Request.Path.StartsWithSegments("/personal"),
     branch => branch.UseForwardedHeaders());
 
 PasswordResetStore? passwordResetStore = null;
@@ -306,6 +307,8 @@ app.MapGet("/account/me", async (HttpContext context, CancellationToken cancella
 
 PasswordRecoveryEndpoints.Map(app, postgresConnectionString, trustedAuthOrigin,
     builder.Configuration["HIC_MAIL_TRUSTED_RESET_ORIGIN"], passwordResetStore);
+
+PersonalTaskEndpoints.Map(app, postgresConnectionString, trustedAuthOrigin);
 
 // Explicit, read-only, allowlisted diagnostics. Not a task approval or execution API.
 app.MapGet("/diagnostics/local", async (CancellationToken cancellationToken) =>
