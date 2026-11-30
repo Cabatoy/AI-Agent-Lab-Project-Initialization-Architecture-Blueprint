@@ -2,7 +2,8 @@ name: HIC Control Plane and Web UI CI
 
 on:
   pull_request:
-    branches: [develop, main]
+    types: [opened, synchronize, reopened, edited]
+    branches: [develop, main, docs/hic-operator-dashboard-design]
     paths:
       - 'HumanInControl.sln'
       - 'AI-Agent-Lab.sln'
@@ -33,15 +34,45 @@ on:
       - 'scripts/hic-launcher.offline.tests.ps1'
       - 'src/WebUI/**'
       - 'tests/ControlPlane.Api.Tests/**'
+      - 'tests/security-contracts/**'
+      - 'docs-md/dashboard/**'
       - '.github/workflows/hic-control-plane-ui-ci.yml'
 
 permissions:
   contents: read
 
 jobs:
+  merge-snapshot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Reject fork PRs targeting the trusted stack
+        if: ${{ github.base_ref != 'develop' && github.base_ref != 'main' }}
+        env:
+          HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+        run: test "$HEAD_REPOSITORY" = "$GITHUB_REPOSITORY"
+      - name: Verify live same-repository merge snapshot
+        if: ${{ github.event.pull_request.head.repo.full_name == github.repository || !github.event.pull_request.head.repo.full_name || (github.base_ref != 'develop' && github.base_ref != 'main') }}
+        shell: bash
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          HEAD_REF: ${{ github.head_ref }}
+          EVENT_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+        run: bash tests/security-contracts/merge-snapshot-guard.sh
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Test merge snapshot guard with synthetic Git repositories
+        run: node --test tests/security-contracts/merge-snapshot-guard.test.mjs
+
   isolated-health-runner:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    needs: merge-snapshot
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -80,6 +111,7 @@ jobs:
   control-plane:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    needs: merge-snapshot
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -101,6 +133,7 @@ jobs:
   web-ui:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    needs: merge-snapshot
     defaults:
       run:
         working-directory: src/WebUI
@@ -115,6 +148,8 @@ jobs:
         run: npm ci
       - name: Build UI
         run: npm run build
+      - name: Verify dashboard design contract
+        run: npm test -- tests/dashboard-design.test.ts
       - name: Run UI and proxy tests
         run: npm test
 
