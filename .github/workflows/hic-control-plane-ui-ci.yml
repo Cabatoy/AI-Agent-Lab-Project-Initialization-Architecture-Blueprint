@@ -117,6 +117,30 @@ jobs:
         if: always()
         run: docker stop hic41-ci-pg
 
+  windows-junction:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    needs: merge-snapshot
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Verify Windows junction rejection without skipped tests
+        shell: pwsh
+        run: |
+          $results = Join-Path $env:RUNNER_TEMP 'hic-junction-results'
+          dotnet test tests/ControlPlane.Api.Tests/ControlPlane.Api.Tests.csproj -c Release `
+            --filter 'FullyQualifiedName=ControlPlane.Api.Tests.GitEditRunnerTests.WindowsJunction_RepositoryAndDescendantAreRejected' `
+            --logger 'trx;LogFileName=junction.trx' --results-directory $results
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          [xml]$report = Get-Content -Raw (Join-Path $results 'junction.trx')
+          $counts = $report.TestRun.ResultSummary.Counters
+          if ($null -eq $counts -or $counts.total -ne '1' -or $counts.executed -ne '1' -or
+              $counts.passed -ne '1' -or $counts.failed -ne '0' -or $counts.notExecuted -ne '0') {
+            throw 'Windows junction test must report exactly one passed and zero skipped tests.'
+          }
+
   control-plane:
     runs-on: ubuntu-latest
     timeout-minutes: 15
