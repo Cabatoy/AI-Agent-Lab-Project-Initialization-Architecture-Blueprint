@@ -155,7 +155,7 @@ app.MapPost("/tasks/{id:guid}/approve", async (Guid id, HttpContext httpContext,
     var transition = await TaskTransitionStore.ApplyAsync(
         postgresConnectionString, id, TaskStatuses.Approved, "ApproveTask", cancellationToken: cancellationToken);
     if (transition.Outcome != TransitionOutcome.Accepted)
-        return TransitionError(transition);
+        return TransitionHttpResult.Error(transition);
 
     var enqueue = await TaskEnqueueOutbox.TryEnqueueAsync(
         postgresConnectionString, id, taskQueue, cancellationToken);
@@ -248,7 +248,7 @@ app.MapPost("/tasks/{id:guid}/retry", async (Guid id, CancellationToken cancella
     var transition = await TaskTransitionStore.ApplyAsync(
         postgresConnectionString, id, TaskStatuses.Retrying, "RetryTask", cancellationToken: cancellationToken);
     if (transition.Outcome != TransitionOutcome.Accepted)
-        return TransitionError(transition);
+        return TransitionHttpResult.Error(transition);
 
     await redisDb.ListRightPushAsync(queueKey, id.ToString());
 
@@ -262,33 +262,15 @@ app.MapPost("/tasks/{id:guid}/retry", async (Guid id, CancellationToken cancella
     .Produces(StatusCodes.Status409Conflict)
     .Produces(StatusCodes.Status404NotFound);
 
-app.MapPost("/tasks/{id:guid}/status", async (Guid id, UpdateTaskStatusRequest request, CancellationToken cancellationToken) =>
-{
-    if (!TaskStatusTransitions.IsKnownStatus(request.Status))
-    {
-        return Results.BadRequest(new { error = "Unsupported status." });
-    }
-
-    var transition = await TaskTransitionStore.ApplyAsync(
-        postgresConnectionString, id, request.Status, "UpdateTaskStatus", request, cancellationToken);
-    if (transition.Outcome != TransitionOutcome.Accepted)
-        return TransitionError(transition);
-
-    return Results.Ok(new { id, status = request.Status, execution = request.Execution });
-})
-    .WithName("UpdateTaskStatus")
-    .WithSummary("Update task status")
-    .WithDescription("Updates a task's status, attempt count, result, and error details.")
-    .Produces(StatusCodes.Status200OK)
-    .Produces(StatusCodes.Status400BadRequest)
-    .Produces(StatusCodes.Status409Conflict)
-    .Produces(StatusCodes.Status404NotFound);
+TaskStatusEndpoint.Map(app, (id, request, cancellationToken) =>
+    TaskTransitionStore.ApplyAsync(
+        postgresConnectionString, id, request.Status, "UpdateTaskStatus", request, cancellationToken));
 
 app.MapPost("/tasks/{id:guid}/executions/claim", async (Guid id, ClaimExecutionRequest request, CancellationToken cancellationToken) =>
 {
     var claim = await ExecutionOwnershipStore.ClaimAsync(postgresConnectionString, id, request, cancellationToken);
     if (claim.Outcome != TransitionOutcome.Accepted)
-        return TransitionError(new TransitionResult(claim.Outcome, claim.Error));
+        return TransitionHttpResult.Error(new TransitionResult(claim.Outcome, claim.Error));
     var execution = claim.Execution!;
     return Results.Ok(new
     {
@@ -302,14 +284,6 @@ app.MapPost("/tasks/{id:guid}/executions/claim", async (Guid id, ClaimExecutionR
     .Produces(StatusCodes.Status400BadRequest)
     .Produces(StatusCodes.Status404NotFound)
     .Produces(StatusCodes.Status409Conflict);
-
-static IResult TransitionError(TransitionResult transition) => transition.Outcome switch
-{
-    TransitionOutcome.NotFound => Results.NotFound(),
-    TransitionOutcome.Conflict => Results.Conflict(new { error = transition.Error }),
-    TransitionOutcome.Invalid => Results.BadRequest(new { error = transition.Error }),
-    _ => throw new InvalidOperationException("Expected a rejected transition.")
-};
 
 app.MapGet("/plans", async () =>
 {
