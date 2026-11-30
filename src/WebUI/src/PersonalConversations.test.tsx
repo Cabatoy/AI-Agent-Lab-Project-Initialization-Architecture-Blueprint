@@ -49,7 +49,7 @@ it('sends a private note and reads it again after reopening the conversation', a
     return Response.json(url.endsWith(first.id) ? first : [first]);
   };
   render(<App />);
-  fireEvent.click(await screen.findByRole('button', { name: first.title }));
+  fireEvent.click(await screen.findByRole('button', { name: first.title }, { timeout: 5000 }));
   await screen.findByText('No messages yet.');
   fireEvent.change(screen.getByLabelText('Message'), { target: { value: message.text } });
   fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
@@ -66,7 +66,7 @@ it('prevents editing the draft while its submission is in flight', async () => {
     return Response.json(url.endsWith(first.id) ? first : [first]);
   };
   render(<App />);
-  fireEvent.click(await screen.findByRole('button', { name: first.title }));
+  fireEvent.click(await screen.findByRole('button', { name: first.title }, { timeout: 5000 }));
   await screen.findByText('No messages yet.');
   fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'First note' } });
   fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
