@@ -3,46 +3,52 @@ name: HIC Control Plane and Web UI CI
 on:
   pull_request:
     types: [opened, synchronize, reopened, edited]
-    branches: [develop, main]
-    paths:
-      - 'HumanInControl.sln'
-      - 'AI-Agent-Lab.sln'
-      - 'src/ControlPlane/**'
-      - 'src/AgentWorker/**'
-      - 'src/AgentBridge/**'
-      - 'src/NativeHost/**'
-      - 'tests/AgentWorker.Tests/**'
-      - 'tests/AgentBridge.Tests/**'
-      - 'tests/Hic.NativeHost.Tests/**'
-      - 'scripts/hic-native.ps1'
-      - 'scripts/hic-preview.smoke.tests.ps1'
-      - 'run-hic-native.cmd'
-      - 'hic.cmd'
-      - 'scripts/hic.ps1'
-      - 'scripts/hic-decisions.ps1'
-      - 'scripts/hic-preview.ps1'
-      - 'scripts/hic-recovery.ps1'
-      - 'scripts/hic-managed.ps1'
-      - 'scripts/hic-managed-policy.ps1'
-      - 'scripts/hic-process.ps1'
-      - 'scripts/hic-machine.ps1'
-      - 'deploy/hic-managed/**'
-      - 'scripts/hic-ports.ps1'
-      - 'src/WebUI/vite.port.ts'
-      - 'docs/human-in-control/PORTABLE_PORTS.md'
-      - 'docker-compose.yml'
-      - 'scripts/hic-launcher.offline.tests.ps1'
-      - 'src/WebUI/**'
-      - 'tests/ControlPlane.Api.Tests/**'
-      - '.github/workflows/hic-control-plane-ui-ci.yml'
+    branches:
+      - develop
+      - main
+      - feature/hic-approved-isolated-git
+      - feature/hic-chat-approved-code-edit-pr
+      - feature/hic-github-publisher
+      - feature/hic-workspace-ux-v1
+      - feature/hic-draft-execution-boundary
+      - feature/hic-git-plan-decisions
+      - hic-github-issue-intake
 
 permissions:
   contents: read
 
 jobs:
+  merge-snapshot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Reject fork PRs targeting the trusted stack
+        if: ${{ github.base_ref != 'develop' && github.base_ref != 'main' }}
+        env:
+          HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+        run: test "$HEAD_REPOSITORY" = "$GITHUB_REPOSITORY"
+      - name: Verify live same-repository merge snapshot
+        if: ${{ github.event.pull_request.head.repo.full_name == github.repository || !github.event.pull_request.head.repo.full_name || (github.base_ref != 'develop' && github.base_ref != 'main') }}
+        shell: bash
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          HEAD_REF: ${{ github.head_ref }}
+          EVENT_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+        run: bash tests/security-contracts/merge-snapshot-guard.sh
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Test merge snapshot guard with synthetic Git repositories
+        run: node --test tests/security-contracts/merge-snapshot-guard.test.mjs
+
   isolated-health-runner:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    needs: merge-snapshot
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -81,6 +87,7 @@ jobs:
   control-plane:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    needs: merge-snapshot
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -102,6 +109,7 @@ jobs:
   web-ui:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    needs: merge-snapshot
     defaults:
       run:
         working-directory: src/WebUI
