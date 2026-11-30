@@ -27,12 +27,12 @@ public sealed class GitHubIssueImportTests
             builder.Logging.ClearProviders();
             builder.WebHost.UseUrls("http://127.0.0.1:0");
             await using var app = builder.Build();
-            GitHubIssuePreview.Map(app, sessions, cs, () => destination, _ =>
+            GitHubIssuePreview.Map(app, sessions, cs, new TestIssueSourceReader(destination, () =>
             {
                 reads++;
-                return Task.FromResult(new GitHubApi("synthetic", destination,
-                    new FakeHandler(_ => new HttpResponseMessage(HttpStatusCode.OK))));
-            });
+                return new GitHubApi("synthetic", destination,
+                    new FakeHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)));
+            }));
             await app.StartAsync();
             try
             {
@@ -140,7 +140,7 @@ public sealed class GitHubIssueImportTests
                 builder.Logging.ClearProviders();
                 builder.WebHost.UseUrls("http://127.0.0.1:0");
                 var app = builder.Build();
-                GitHubIssuePreview.Map(app, sessions, cs, () => destination, _ => Task.FromResult(
+                GitHubIssuePreview.Map(app, sessions, cs, new TestIssueSourceReader(destination, () =>
                     new GitHubApi("synthetic", destination, new FakeHandler(request =>
                     {
                         Assert.Equal(HttpMethod.Get, request.Method);

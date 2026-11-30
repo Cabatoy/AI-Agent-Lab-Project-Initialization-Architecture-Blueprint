@@ -8,9 +8,54 @@ using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Configuration;
 
 public sealed class GitHubIssuePreviewTests
 {
+    [Fact]
+    public async Task PublisherConfigurationWithoutIssueReaderReturnsUnavailable()
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["HIC_GITHUB_APP_ID"] = "12",
+            ["HIC_GITHUB_INSTALLATION_ID"] = "34",
+            ["HIC_GITHUB_PRIVATE_KEY_PATH"] = "publisher-key-must-not-be-read",
+            ["HIC_GITHUB_REPOSITORY_ID"] = "123",
+            ["HIC_GITHUB_REPOSITORY"] = "Example/Project",
+            ["HIC_GITHUB_BASE_BRANCH"] = "main",
+            ["HIC_GITHUB_ISSUE_APP_ID"] = null,
+            ["HIC_GITHUB_ISSUE_INSTALLATION_ID"] = null,
+            ["HIC_GITHUB_ISSUE_PRIVATE_KEY_PATH"] = null,
+            ["HIC_GITHUB_ISSUE_REPOSITORY_ID"] = null,
+            ["HIC_GITHUB_ISSUE_REPOSITORY"] = null
+        });
+        builder.Logging.ClearProviders();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        await using var app = builder.Build();
+        var bootstrap = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+        var sessions = LocalOperatorSessions.Create(bootstrap, Guid.NewGuid().ToString())!;
+        GitHubIssuePreview.Map(app, sessions);
+        await app.StartAsync();
+        try
+        {
+            var address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
+            using var client = new HttpClient { BaseAddress = new Uri(address) };
+            client.DefaultRequestHeaders.Authorization = new("Bearer", sessions.IssueSessionToken(bootstrap));
+            var response = await client.PostAsync("/local-runner/github/issues/preview",
+                new StringContent("""{"reference":"Example/Project/#42"}""", Encoding.UTF8, "application/json"));
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+            Assert.DoesNotContain("publisher-key", await response.Content.ReadAsStringAsync());
+            var prepare = await client.PostAsync("/local-runner/github/issues/import-preview",
+                new StringContent("""{"reference":"Example/Project/#42","revisionSha256":"a","title":"Draft","description":"Review"}""",
+                    Encoding.UTF8, "application/json"));
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, prepare.StatusCode);
+            var confirm = await client.PostAsync("/local-runner/github/issues/import-previews/" + Guid.NewGuid() + "/confirm", null);
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, confirm.StatusCode);
+        }
+        finally { await app.StopAsync(); }
+    }
+
     [Theory]
     [InlineData(false, HttpStatusCode.OK, 2)]
     [InlineData(true, HttpStatusCode.Conflict, 1)]
@@ -24,7 +69,7 @@ public sealed class GitHubIssuePreviewTests
         await using var app = builder.Build();
         var bootstrap = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
         var sessions = LocalOperatorSessions.Create(bootstrap, Guid.NewGuid().ToString())!;
-        GitHubIssuePreview.Map(app, sessions, destination: () => destination, open: _ => Task.FromResult(
+        GitHubIssuePreview.Map(app, sessions, reader: new TestIssueSourceReader(destination, () =>
             new GitHubApi("synthetic", destination, new FakeHandler(request =>
             {
                 Assert.Equal(HttpMethod.Get, request.Method);
@@ -73,7 +118,7 @@ public sealed class GitHubIssuePreviewTests
         var bootstrap = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
         var sessions = LocalOperatorSessions.Create(bootstrap, Guid.NewGuid().ToString())!;
         var session = sessions.IssueSessionToken(bootstrap);
-        GitHubIssuePreview.Map(app, sessions, destination: () => destination, open: _ => Task.FromResult(
+        GitHubIssuePreview.Map(app, sessions, reader: new TestIssueSourceReader(destination, () =>
             new GitHubApi("synthetic", destination, new FakeHandler(request =>
             {
                 var issue = request.RequestUri!.AbsolutePath.EndsWith("/issues/42", StringComparison.Ordinal);
