@@ -1,0 +1,10 @@
+[mcp_servers.hic_playwright]
+enabled = false
+command = "npx"
+args = [
+  "--yes", "@playwright/mcp@0.0.86", "--headless", "--isolated",
+  "--block-service-workers", "--codegen", "none",
+  "--allowed-origins", "http://127.0.0.1:19482",
+]
+startup_timeout_sec = 60
+tool_timeout_sec = 45
