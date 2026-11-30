@@ -259,6 +259,19 @@ public class PasswordRecoveryBrowserTests
                 await Assertions.Expect(recoveryPage.GetByText("alice@example.test")).ToBeVisibleAsync();
                 await bobPage.GetByRole(AriaRole.Button, new() { Name = "Refresh session" }).ClickAsync();
                 await Assertions.Expect(bobPage.GetByText("bob@example.test")).ToBeVisibleAsync();
+
+                phase = "expiring Alice's synthetic session";
+                Assert.Equal(1, await db.ExecuteAsync(@"
+                    update hic_user_sessions
+                    set expires_at_utc = now() - interval '1 minute'
+                    where user_id = @UserId and revoked_at_utc is null;",
+                    new { UserId = alice.Id }));
+                phase = "revalidating Alice's expired session";
+                await recoveryPage.GetByRole(AriaRole.Button, new() { Name = "Refresh session" }).ClickAsync();
+                await Assertions.Expect(recoveryPage.GetByRole(AriaRole.Heading, new() { Name = "Sign in to HIC" })).ToBeVisibleAsync();
+                await Assertions.Expect(recoveryPage.GetByRole(AriaRole.Status))
+                    .ToContainTextAsync("Your session is no longer active. Sign in again.");
+                await Assertions.Expect(recoveryPage.GetByRole(AriaRole.Button, new() { Name = "Alice private draft" })).ToHaveCountAsync(0);
             }
             catch (Exception exception)
             {
