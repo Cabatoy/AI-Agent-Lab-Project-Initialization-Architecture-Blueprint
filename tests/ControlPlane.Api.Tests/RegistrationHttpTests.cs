@@ -88,6 +88,11 @@ public class RegistrationHttpTests
                 using var client = Client(app);
                 client.DefaultRequestHeaders.Add("Origin", Origin);
                 await AddCsrfAsync(client);
+                using var invalidUsername = await client.PostAsJsonAsync("/auth/register", new { token, username = "invalid\0name", password = "synthetic-password" });
+                using var invalidInvite = await client.PostAsJsonAsync("/auth/register", new { token = "invalid", username = "invalid\0name", password = "synthetic-password" });
+                Assert.Equal(HttpStatusCode.BadRequest, invalidUsername.StatusCode);
+                Assert.Equal(invalidUsername.StatusCode, invalidInvite.StatusCode);
+                Assert.Equal(await invalidUsername.Content.ReadAsStringAsync(), await invalidInvite.Content.ReadAsStringAsync());
                 using var duplicate = await client.PostAsJsonAsync("/auth/register", new { token, username = " EXISTING ", password = "synthetic-password" });
                 Assert.Equal(HttpStatusCode.BadRequest, duplicate.StatusCode);
                 using var success = await client.PostAsJsonAsync("/auth/register", new { token, username = " New-User ", password = "synthetic-password" });

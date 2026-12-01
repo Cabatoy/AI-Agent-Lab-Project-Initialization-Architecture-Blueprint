@@ -31,7 +31,8 @@ internal static class RegistrationEndpoints
                 return Results.StatusCode(StatusCodes.Status403Forbidden);
             if (!await HicAuthRequestGuard.HasValidCsrfAsync(context, antiforgery))
                 return Results.StatusCode(StatusCodes.Status400BadRequest);
-            return await store.RedeemAsync(request.Token, request.Username, request.Password, cancellationToken)
+            return request.Username?.Contains('\0') != true &&
+                await store.RedeemAsync(request.Token, request.Username, request.Password, cancellationToken)
                 ? Results.NoContent()
                 : Results.BadRequest(new { error = "Registration could not be completed." });
         })
