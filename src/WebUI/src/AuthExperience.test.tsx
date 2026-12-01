@@ -11,6 +11,7 @@ vi.mock('./api', async (importOriginal) => {
       ...actual.api,
       currentUser: vi.fn(),
       login: vi.fn(),
+      register: vi.fn(),
       logout: vi.fn(),
       personalTasks: vi.fn(),
       personalConversations: vi.fn(),
@@ -30,6 +31,7 @@ beforeEach(() => {
   window.sessionStorage.clear();
   vi.mocked(api.currentUser).mockResolvedValue(null);
   vi.mocked(api.login).mockResolvedValue(undefined);
+  vi.mocked(api.register).mockResolvedValue(undefined);
   vi.mocked(api.logout).mockResolvedValue(undefined);
   vi.mocked(api.personalTasks).mockResolvedValue([]);
   vi.mocked(api.personalConversations).mockResolvedValue([]);
@@ -42,6 +44,34 @@ afterEach(() => {
 });
 
 describe('HIC browser sign-in and account session', () => {
+  it('registers with an invite and returns to sign in without storing secrets', async () => {
+    render(<App />);
+    await screen.findByRole('heading', { name: 'Sign in to HIC' });
+    fireEvent.click(screen.getByRole('button', { name: 'Register with an invite' }));
+    fireEvent.change(screen.getByLabelText('Invitation code'), { target: { value: 'A'.repeat(43) + '=' } });
+    fireEvent.change(screen.getByLabelText('Username'), { target: { value: 'pilot' } });
+    fireEvent.change(screen.getByLabelText('New password'), { target: { value: 'synthetic-password' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create account' }));
+    expect(await screen.findByRole('status')).toHaveTextContent('Account created. Sign in');
+    expect(api.register).toHaveBeenCalledWith('A'.repeat(43) + '=', 'pilot', 'synthetic-password');
+    expect(screen.queryByLabelText('Invitation code')).not.toBeInTheDocument();
+    expect(window.localStorage.length).toBe(0);
+    expect(window.sessionStorage.length).toBe(0);
+    expect(window.location.href).not.toContain('A'.repeat(43));
+  });
+
+  it('shows a generic registration rejection and clears the password', async () => {
+    vi.mocked(api.register).mockRejectedValue(new ApiError('http', 'Rejected.', 400));
+    render(<App />);
+    await screen.findByRole('heading', { name: 'Sign in to HIC' });
+    fireEvent.click(screen.getByRole('button', { name: 'Register with an invite' }));
+    fireEvent.change(screen.getByLabelText('Invitation code'), { target: { value: 'A'.repeat(43) + '=' } });
+    fireEvent.change(screen.getByLabelText('Username'), { target: { value: 'pilot' } });
+    fireEvent.change(screen.getByLabelText('New password'), { target: { value: 'synthetic-password' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create account' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Registration could not be completed.');
+    expect(screen.getByLabelText('New password')).toHaveValue('');
+  });
   it.each(users)('renders the server-verified account for $username', async (user) => {
     vi.mocked(api.currentUser).mockResolvedValue(user);
     render(<App />);

@@ -329,6 +329,16 @@ async function login(identifier: string, password: string): Promise<void> {
     throw new ApiError('invalid', 'Login response did not match its contract.');
 }
 
+async function register(token: string, username: string, password: string): Promise<void> {
+  const body = { token, username, password };
+  if (!/^[A-Za-z0-9+/]{43}=$/.test(token) || !username.trim() ||
+      username.length > 64 || username.includes('@') || password.length < 12 || password.length > 1024 ||
+      new TextEncoder().encode(JSON.stringify(body)).length > 8192)
+    throw new ApiError('invalid', 'Registration could not be completed.');
+  const csrf = await getCsrfToken();
+  await authRequest('/auth/register', 'POST', 204, body, csrf);
+}
+
 // API proposal for #148; absent backend routes must never be treated as delivered mail.
 async function requestPasswordReset(identifier: string): Promise<void> {
   const value = identifier.trim();
@@ -506,6 +516,7 @@ export const api = {
   createPersonalConversation,
   createPersonalTask,
   login,
+  register,
   logout,
   requestPasswordReset,
   completePasswordReset,
