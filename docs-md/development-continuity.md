@@ -33,7 +33,19 @@ A future scheduler implementation must enforce these rules and persist event ded
 5. Reconcile existing tasks/PRs and acquire a durable exclusive claim before automated execution. Never run overlapping automation without a shared claim mechanism.
 6. Perform bounded work in a branch, test and open a PR. Publish evidence and release the task claim. A handoff must record incomplete work and any blockers.
 
-The next implementation slice must define a versioned machine-readable capability and task/event contract, secret references (not values), lease semantics, idempotency, adapter boundaries, and an offline reference implementation with contract tests. No particular vendor is required. A provider lacking a needed API or agent runtime may require a separate supported adapter or may be ineligible.
+The first implementation slice defines the versioned machine-readable
+capability, task, status, heartbeat, handover, secret-reference, lease,
+idempotency, and automation-policy contract in
+[`contracts/development`](../contracts/development/README.md), with offline
+tests in `tests/portability_contract_tests.py`. This validates repository
+contracts only; it does not claim that a scheduler, durable claim store,
+provider adapter, or external integration is operational.
+
+The next implementation slice must provide a durable shared claim and
+handover reference implementation with restart-safe lease and event
+deduplication tests. No particular vendor is required. A provider lacking a
+needed API or agent runtime may require a separate supported adapter or may be
+ineligible.
 
 ## Portability acceptance gate
 
@@ -45,4 +57,6 @@ The next implementation slice must define a versioned machine-readable capabilit
 - Verify at least one cold-start development handoff in a safe isolated environment; report which capabilities were actually tested. External integrations not available for testing remain explicitly unverified.
 - Owner approves resumption of unrelated MVP assignments.
 
-This baseline does not implement the scheduler, task leases, provider adapters, or acceptance tests. Track remaining work in #243; use small reviewed PRs.
+This baseline does not implement the scheduler, durable task leases, provider
+adapters, or full cold-start acceptance test. Track remaining work in #243;
+use small reviewed PRs.

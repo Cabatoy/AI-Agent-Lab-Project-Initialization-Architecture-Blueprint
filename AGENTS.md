@@ -6,6 +6,11 @@ This repository is the source of truth for HIC development, independent of any A
 
 Read [development continuity](docs-md/development-continuity.md), then the [handoff](docs-md/continuation.md), [vision](docs-md/00-project-vision.md), [principles](docs-md/01-architecture-principles.md), [decisions](docs-md/02-current-decisions.md), [open questions](docs-md/03-open-questions.md), [roadmap](docs-md/05-implementation-roadmap.md), [README](README.md), and [existing safety and development instructions](.github/copilot-instructions.md). Inspect the live default branch, open issues, open PRs, CI and actual execution capabilities before choosing work. Historical documents are evidence, not current runtime status.
 
+The provider-neutral machine-readable contracts are in
+[contracts/development](contracts/development/README.md). Run
+`python3 -m unittest tests/portability_contract_tests.py` after changing
+those contracts or their governing documentation.
+
 ## Authority and safety
 
 - Current explicit owner decisions and approved repository policy control scope. Preserve restrictive safety/approval gates; if older instructions conflict, document the discrepancy and seek resolution rather than silently broadening permissions.
