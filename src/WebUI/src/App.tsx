@@ -126,7 +126,12 @@ export default function App() {
   useEffect(() => {
     if (tasks.failure === 'unauthenticated' || tasks.failure === 'forbidden') setSelected(null);
   }, [tasks.failure]);
-  const selectTask = (id: string) => { returnPage.current = page; setSelected(id); setPage('Tasks'); };
+  const detailOpener = useRef<HTMLElement | null>(null);
+  const selectTask = (id: string) => {
+    detailOpener.current = document.activeElement instanceof HTMLElement && document.activeElement.matches('button')
+      ? document.activeElement : null;
+    returnPage.current = page; setSelected(id); setPage('Tasks');
+  };
   const navigate = (next: Page) => {
     setPage(next); setSelected(null); setMenuOpen(false);
     if (menuOpen) menuButton.current?.focus();
@@ -134,7 +139,13 @@ export default function App() {
   const closeDetail = () => {
     const id = selected;
     setSelected(null); setPage(returnPage.current);
-    requestAnimationFrame(() => document.querySelector<HTMLButtonElement>(`button[data-task-id="${id}"]`)?.focus());
+    requestAnimationFrame(() => {
+      const opener = detailOpener.current;
+      const fallback = document.querySelector<HTMLButtonElement>(`button[data-task-id="${id}"]`);
+      const target = opener?.isConnected && opener.getClientRects().length ? opener
+        : fallback?.getClientRects().length ? fallback : document.getElementById('main');
+      target?.focus();
+    });
   };
   const counts = tasks.data?.reduce<Record<string, number>>((acc, item) => {
     acc[item.status] = (acc[item.status] ?? 0) + 1; return acc;
