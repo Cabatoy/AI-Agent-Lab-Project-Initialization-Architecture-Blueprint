@@ -2,7 +2,7 @@ name: HIC Portability Contract Checks
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, p0/portable-development-contracts]
     paths:
       - 'AGENTS.md'
       - 'contracts/development/**'
