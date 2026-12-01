@@ -205,8 +205,10 @@ export function AuthExperience({ onOpenPreview }: { onOpenPreview: () => void })
     return () => { active = false; window.clearInterval(timer); window.removeEventListener('focus', onFocus); };
   }, [status, account, sessionEnded]);
 
-  return <main className="auth-page">
-    <section className="auth-panel" aria-labelledby="auth-title">
+  const showWorkspace = status === 'signed-in' && account !== null && !recovering;
+
+  return <main className={showWorkspace ? 'auth-page workspace-page' : 'auth-page'}>
+    <section className={showWorkspace ? 'auth-panel workspace-panel' : 'auth-panel'} aria-labelledby="auth-title">
       <div className="auth-brand"><span className="brand-mark" aria-hidden="true">H</span><span>HIC · CONTROL PLANE</span></div>
       {status === 'checking' ? <>
         <h1 id="auth-title">Checking your session</h1>
@@ -233,8 +235,10 @@ export function AuthExperience({ onOpenPreview }: { onOpenPreview: () => void })
             {operation === 'checking' ? 'Checking…' : 'Refresh session'}
           </button>
         </div>
-        <PersonalTasks key={account.id} onSessionEnded={sessionEnded} />
-        <PersonalConversations key={`conversations:${account.id}`} onSessionEnded={sessionEnded} />
+        <div className="workspace-grid">
+          <PersonalTasks key={account.id} onSessionEnded={sessionEnded} />
+          <PersonalConversations key={`conversations:${account.id}`} onSessionEnded={sessionEnded} />
+        </div>
       </> : <div lang={locale}>
         <label htmlFor="hic-sign-in-language">{copy.language}</label>{' '}
         <select id="hic-sign-in-language" value={locale} onChange={event => changeLocale(event.target.value)}>
