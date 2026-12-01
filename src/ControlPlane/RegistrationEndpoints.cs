@@ -38,6 +38,7 @@ internal static class RegistrationEndpoints
         })
             .AllowAnonymous()
             .RequireRateLimiting("hic-registration")
-            .WithMetadata(new RequestSizeLimitAttribute(4096));
+            // Allow JSON escapes for the maximum supported password length.
+            .WithMetadata(new RequestSizeLimitAttribute(8192));
     }
 }
