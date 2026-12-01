@@ -114,6 +114,16 @@ describe('local development proxy', () => {
     expect(response.status).toBe(503);
   });
 
+  it('rejects registration passwords that cannot fit a login request', async () => {
+    const response = await fetch(`${origin}/api/auth/register`, {
+      method: 'POST',
+      headers: { origin, 'content-type': 'application/json', 'x-hic-csrf': 'token' },
+      body: JSON.stringify({ token: 'A'.repeat(43) + '=', username: 'pilot', password: '\u0001'.repeat(700) }),
+    });
+    expect(response.status).toBe(400);
+    expect(received).toEqual([]);
+  });
+
   it('keeps the existing GET endpoints working', async () => {
     for (const path of ['/api/health', '/api/tasks', '/api/plans', '/api/diagnostics/local', `/api/tasks/${created.id}`]) {
       expect((await fetch(`${origin}${path}`)).status).toBe(200);

@@ -1,4 +1,4 @@
-import { COMMAND_CENTER_HEADER, COMMAND_CENTER_HEADER_VALUE, type CreateTaskInput, validateCreateTask } from './limits';
+import { COMMAND_CENTER_HEADER, COMMAND_CENTER_HEADER_VALUE, type CreateTaskInput, registrationPasswordFitsLogin, validateCreateTask } from './limits';
 
 export type { CreateTaskInput } from './limits';
 export interface Health { status: string; service: string }
@@ -333,6 +333,7 @@ async function register(token: string, username: string, password: string): Prom
   const body = { token, username, password };
   if (!/^[A-Za-z0-9+/]{43}=$/.test(token) || !username.trim() ||
       username.length > 64 || username.includes('@') || password.length < 12 || password.length > 1024 ||
+      !registrationPasswordFitsLogin(password) ||
       new TextEncoder().encode(JSON.stringify(body)).length > 8192)
     throw new ApiError('invalid', 'Registration could not be completed.');
   const csrf = await getCsrfToken();

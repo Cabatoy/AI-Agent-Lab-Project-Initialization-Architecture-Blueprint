@@ -1,6 +1,6 @@
 import http from 'node:http';
 import type { Plugin } from 'vite';
-import { COMMAND_CENTER_HEADER, COMMAND_CENTER_HEADER_VALUE, MAX_REQUEST_BYTES, validateCreateTask } from './src/limits';
+import { COMMAND_CENTER_HEADER, COMMAND_CENTER_HEADER_VALUE, MAX_REQUEST_BYTES, registrationPasswordFitsLogin, validateCreateTask } from './src/limits';
 
 const readPath = /^\/api\/(?:health|tasks|plans|diagnostics\/local|tasks\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
 const userAuthPath = /^\/api\/(?:auth\/(?:csrf|session|login|logout|register|password\/(?:forgot|reset))|account\/me)$/;
@@ -201,7 +201,8 @@ async function userAuthRequest(
     if (Object.keys(fields).length !== 3 || typeof fields.token !== 'string' ||
         !/^[A-Za-z0-9+/]{43}=$/.test(fields.token) || typeof fields.username !== 'string' ||
         !fields.username.trim() || fields.username.length > 64 || fields.username.includes('@') ||
-        typeof fields.password !== 'string' || fields.password.length < 12 || fields.password.length > 1024)
+        typeof fields.password !== 'string' || fields.password.length < 12 || fields.password.length > 1024 ||
+        !registrationPasswordFitsLogin(fields.password))
       return reject(res, 400, 'Registration could not be completed.');
     forward(req, res, target, 'POST', path.slice(4), timeouts.upstreamTimeoutMs,
       JSON.stringify({ token: fields.token, username: fields.username, password: fields.password }),
