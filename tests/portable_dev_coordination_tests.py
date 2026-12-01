@@ -141,6 +141,78 @@ class PortableDevelopmentCoordinationTests(unittest.TestCase):
                 coordinator.claim(243, "agent-b", "lease-e", 30, now=now)
             coordinator.close()
 
+    def test_only_blocked_tasks_reopen_with_recorded_recovery_and_fresh_lease(self):
+        with tempfile.TemporaryDirectory() as directory:
+            coordinator = MODULE.TaskCoordinator(Path(directory) / "coordination.sqlite")
+            now = datetime(2026, 12, 1, 20, 0, tzinfo=UTC)
+            coordinator.claim(243, "agent-a", "lease-a", 30, now=now)
+            coordinator.release(243, "lease-a", "blocked", now=now)
+
+            recovered = coordinator.reopen_blocked(
+                243,
+                "agent-b",
+                "lease-b",
+                60,
+                "recovery-1",
+                "https://github.com/Cabatoy/recovery/1",
+                now=now,
+            )
+            self.assertEqual(recovered.agent_id, "agent-b")
+            self.assertEqual(recovered.lease_id, "lease-b")
+            self.assertEqual(recovered.lease_expires_at, datetime(2026, 12, 1, 20, 1, tzinfo=UTC))
+            with self.assertRaises(MODULE.InvalidClaim):
+                coordinator.heartbeat(243, "lease-a", 30, now=now)
+            with self.assertRaises(MODULE.InvalidClaim):
+                coordinator.release(243, "lease-a", "completed", now=now)
+            with self.assertRaises(MODULE.InvalidClaim):
+                coordinator.claim(244, "agent-c", "lease-a", 30, now=now)
+            coordinator.close()
+
+    def test_recovery_is_idempotent_only_while_its_new_lease_is_active(self):
+        with tempfile.TemporaryDirectory() as directory:
+            coordinator = MODULE.TaskCoordinator(Path(directory) / "coordination.sqlite")
+            now = datetime(2026, 12, 1, 20, 0, tzinfo=UTC)
+            coordinator.claim(243, "agent-a", "lease-a", 30, now=now)
+            coordinator.release(243, "lease-a", "blocked", now=now)
+
+            first = coordinator.reopen_blocked(
+                243, "agent-b", "lease-b", 30, "recovery-1", "issue-comment-9", now=now
+            )
+            repeated = coordinator.reopen_blocked(
+                243, "agent-b", "lease-b", 120, "recovery-1", "issue-comment-9", now=now
+            )
+            self.assertEqual(repeated, first)
+            with self.assertRaises(MODULE.InvalidClaim):
+                coordinator.reopen_blocked(
+                    243, "agent-c", "lease-c", 30, "recovery-1", "issue-comment-9", now=now
+                )
+            coordinator.release(243, "lease-b", "released", now=now)
+            with self.assertRaises(MODULE.InvalidClaim):
+                coordinator.reopen_blocked(
+                    243, "agent-b", "lease-b", 30, "recovery-1", "issue-comment-9", now=now
+                )
+            coordinator.close()
+
+    def test_completed_and_unblocked_tasks_cannot_use_recovery_path(self):
+        with tempfile.TemporaryDirectory() as directory:
+            coordinator = MODULE.TaskCoordinator(Path(directory) / "coordination.sqlite")
+            now = datetime(2026, 12, 1, 20, 0, tzinfo=UTC)
+            coordinator.claim(242, "agent-a", "lease-a", 30, now=now)
+            coordinator.release(242, "lease-a", "completed", now=now)
+            with self.assertRaises(MODULE.TerminalTask):
+                coordinator.reopen_blocked(
+                    242, "agent-b", "lease-b", 30, "recovery-1", "approved-recovery", now=now
+                )
+            with self.assertRaises(MODULE.InvalidClaim):
+                coordinator.reopen_blocked(
+                    243, "agent-b", "lease-c", 30, "recovery-2", "approved-recovery", now=now
+                )
+            with self.assertRaises(ValueError):
+                coordinator.reopen_blocked(
+                    242, "agent-b", "lease-d", 30, "recovery-3", "", now=now
+                )
+            coordinator.close()
+
     def test_competing_connections_allow_only_one_claim(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "coordination.sqlite"
@@ -258,7 +330,10 @@ class PortableDevelopmentCoordinationTests(unittest.TestCase):
                 )
             }
             connection.close()
-            self.assertEqual(tables, {"task_claims", "lease_tokens", "development_events"})
+            self.assertEqual(
+                tables,
+                {"task_claims", "lease_tokens", "development_events", "task_recoveries"},
+            )
 
 
 if __name__ == "__main__":

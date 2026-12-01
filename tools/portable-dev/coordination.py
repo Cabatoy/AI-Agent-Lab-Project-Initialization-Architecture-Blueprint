@@ -71,6 +71,14 @@ class TaskCoordinator:
                 payload TEXT NOT NULL,
                 recorded_at TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS task_recoveries (
+                recovery_id TEXT PRIMARY KEY,
+                issue_number INTEGER NOT NULL,
+                agent_id TEXT NOT NULL,
+                lease_id TEXT NOT NULL,
+                evidence_reference TEXT NOT NULL,
+                recorded_at TEXT NOT NULL
+            );
             INSERT OR IGNORE INTO lease_tokens (lease_id, issue_number, agent_id)
             SELECT lease_id, issue_number, agent_id FROM task_claims;
             """
@@ -159,6 +167,117 @@ class TaskCoordinator:
                     """,
                     (issue_number, agent_id, lease_id, _timestamp(expires_at)),
                 )
+            self._connection.execute("COMMIT")
+        except Exception:
+            if self._connection.in_transaction:
+                self._connection.execute("ROLLBACK")
+            raise
+        return Claim(issue_number, agent_id, lease_id, expires_at)
+
+    def reopen_blocked(
+        self,
+        issue_number: int,
+        agent_id: str,
+        lease_id: str,
+        lease_seconds: int,
+        recovery_id: str,
+        evidence_reference: str,
+        *,
+        now: Optional[datetime] = None,
+    ) -> Claim:
+        if (
+            issue_number < 1
+            or not agent_id
+            or not lease_id
+            or lease_seconds < 1
+            or not recovery_id
+            or not evidence_reference
+        ):
+            raise ValueError(
+                "issue_number, agent_id, lease_id, positive lease_seconds, "
+                "recovery_id and evidence_reference are required"
+            )
+
+        self._connection.execute("BEGIN IMMEDIATE")
+        try:
+            observed_at = (now or datetime.now(UTC)).astimezone(UTC)
+            existing_recovery = self._connection.execute(
+                "SELECT * FROM task_recoveries WHERE recovery_id = ?",
+                (recovery_id,),
+            ).fetchone()
+            if existing_recovery is not None:
+                if (
+                    existing_recovery["issue_number"] != issue_number
+                    or existing_recovery["agent_id"] != agent_id
+                    or existing_recovery["lease_id"] != lease_id
+                    or existing_recovery["evidence_reference"] != evidence_reference
+                ):
+                    raise InvalidClaim("recovery_id is already bound to another recovery")
+                row = self._connection.execute(
+                    """
+                    SELECT lease_expires_at FROM task_claims
+                    WHERE issue_number = ? AND agent_id = ? AND lease_id = ?
+                      AND state = 'claimed' AND lease_expires_at > ?
+                    """,
+                    (issue_number, agent_id, lease_id, _timestamp(observed_at)),
+                ).fetchone()
+                if row is None:
+                    raise InvalidClaim("recovery lease is no longer active")
+                self._connection.execute("COMMIT")
+                return Claim(
+                    issue_number,
+                    agent_id,
+                    lease_id,
+                    _parse_timestamp(row["lease_expires_at"]),
+                )
+
+            row = self._connection.execute(
+                "SELECT state FROM task_claims WHERE issue_number = ?",
+                (issue_number,),
+            ).fetchone()
+            if row is None or row["state"] != "blocked":
+                if row is not None and row["state"] == "completed":
+                    raise TerminalTask(f"issue {issue_number} is completed")
+                raise InvalidClaim(f"issue {issue_number} is not blocked")
+
+            token = self._connection.execute(
+                "SELECT 1 FROM lease_tokens WHERE lease_id = ?",
+                (lease_id,),
+            ).fetchone()
+            if token is not None:
+                raise InvalidClaim("lease tokens cannot be reused")
+
+            expires_at = observed_at + timedelta(seconds=lease_seconds)
+            self._connection.execute(
+                """
+                INSERT INTO task_recoveries
+                    (recovery_id, issue_number, agent_id, lease_id,
+                     evidence_reference, recorded_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    recovery_id,
+                    issue_number,
+                    agent_id,
+                    lease_id,
+                    evidence_reference,
+                    _timestamp(observed_at),
+                ),
+            )
+            self._connection.execute(
+                "INSERT INTO lease_tokens (lease_id, issue_number, agent_id) VALUES (?, ?, ?)",
+                (lease_id, issue_number, agent_id),
+            )
+            updated = self._connection.execute(
+                """
+                UPDATE task_claims
+                SET agent_id = ?, lease_id = ?, lease_expires_at = ?, state = 'claimed'
+                WHERE issue_number = ? AND state = 'blocked'
+                """,
+                (agent_id, lease_id, _timestamp(expires_at), issue_number),
+            ).rowcount
+            if updated != 1:
+                raise InvalidClaim(f"issue {issue_number} is no longer blocked")
             self._connection.execute("COMMIT")
         except Exception:
             if self._connection.in_transaction:
