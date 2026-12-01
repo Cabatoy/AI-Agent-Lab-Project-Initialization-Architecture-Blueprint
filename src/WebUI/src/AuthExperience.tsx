@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { api, ApiError, type HicAccount } from './api';
 import { PasswordRecovery } from './PasswordRecovery';
+import { Registration } from './Registration';
 import { PersonalTasks } from './PersonalTasks';
 import { PersonalConversations } from './PersonalConversations';
 
@@ -15,6 +16,7 @@ const signInLocales = {
     signIn: 'Sign in',
     signingIn: 'Signing in…',
     forgot: 'Forgot password?',
+    register: 'Register with an invite',
   },
   tr: {
     language: 'Giriş dili',
@@ -26,6 +28,7 @@ const signInLocales = {
     signIn: 'Giriş yap',
     signingIn: 'Giriş yapılıyor…',
     forgot: 'Şifremi unuttum',
+    register: 'Davetiye ile kayıt ol',
   },
 } as const;
 
@@ -77,6 +80,7 @@ export function AuthExperience({ onOpenPreview }: { onOpenPreview: () => void })
   const [status, setStatus] = useState<AuthStatus>('checking');
   const [resetToken, setResetToken] = useState(() => new URLSearchParams(window.location.search).get('reset_token') ?? '');
   const [recovering, setRecovering] = useState(() => Boolean(resetToken));
+  const [registering, setRegistering] = useState(false);
   // Scrub bearer token before passive effects can start authentication HTTP requests.
   useLayoutEffect(() => {
     if (!resetToken) return;
@@ -217,7 +221,10 @@ export function AuthExperience({ onOpenPreview }: { onOpenPreview: () => void })
         <h1 id="auth-title">Sign-out needs confirmation</h1>
         {error && <p className="auth-error" role="alert">{error}</p>}
         <button className="primary" type="button" onClick={signOut}>Retry sign out</button>
-      </> : recovering ? <PasswordRecovery initialToken={resetToken} onBack={() => { setRecovering(false); setResetToken(''); }} /> : status === 'signed-in' && account ? <>
+      </> : recovering ? <PasswordRecovery initialToken={resetToken} onBack={() => { setRecovering(false); setResetToken(''); }} /> : registering && status === 'signed-out' ?
+        <Registration onBack={() => setRegistering(false)} onComplete={name => {
+          setIdentifier(name); setRegistering(false); setNotice('Account created. Sign in with your new credentials.');
+        }} /> : status === 'signed-in' && account ? <>
         <p className="eyebrow">PERSONAL ACCOUNT</p>
         <h1 id="auth-title">You are signed in</h1>
         <p className="auth-subtitle">This identity is verified by the current server session.</p>
@@ -282,6 +289,9 @@ export function AuthExperience({ onOpenPreview }: { onOpenPreview: () => void })
         <button className="text-button forgot-password" type="button"
           onClick={() => { setError(null); setNotice(null); setRecovering(true); }}>
           {copy.forgot}
+        </button>
+        <button className="text-button" type="button" onClick={() => { setError(null); setNotice(null); setRegistering(true); }}>
+          {copy.register}
         </button>
       </div>}
       <aside className="auth-preview-note" aria-label="Developer preview boundary">

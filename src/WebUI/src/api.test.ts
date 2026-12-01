@@ -323,6 +323,22 @@ describe('HIC user authentication API', () => {
     expect(fetchMock.mock.calls[1][1]).not.toHaveProperty('headers.Origin');
   });
 
+  it('uses a fresh CSRF token and a body-only invitation for registration', async () => {
+    const token = 'A'.repeat(43) + '=';
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(Response.json({ requestToken: 'csrf-token' }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(api.register(token, 'pilot', 'synthetic-password')).resolves.toBeUndefined();
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/auth/csrf');
+    expect(fetchMock.mock.calls[1][0]).toBe('/api/auth/register');
+    expect(fetchMock.mock.calls[1][1]).toMatchObject({
+      method: 'POST', credentials: 'include',
+      headers: { 'X-HIC-CSRF': 'csrf-token' },
+      body: JSON.stringify({ token, username: 'pilot', password: 'synthetic-password' }),
+    });
+  });
+
   it('fetches a new CSRF token for a bodyless credentialed logout', async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(Response.json({ requestToken: 'fresh-token' }))

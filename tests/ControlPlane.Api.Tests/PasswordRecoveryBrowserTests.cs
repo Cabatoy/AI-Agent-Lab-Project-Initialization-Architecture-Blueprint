@@ -64,9 +64,7 @@ public class PasswordRecoveryBrowserTests
             const string oldPassword = "synthetic-old-password";
             const string newPassword = "synthetic-new-password";
             const string bobPassword = "synthetic-bob-password";
-            var carol = Assert.IsType<UserIdentity>((await UserIdentityStore.CreateAsync(cs, "carol@example.test", "carol")).Identity);
             const string carolPassword = "synthetic-carol-password";
-            Assert.True(await LocalCredentialStore.SetInitialPasswordAsync(cs, carol.Id, carolPassword));
             Assert.True(await LocalCredentialStore.SetInitialPasswordAsync(cs, alice.Id, oldPassword));
             Assert.True(await LocalCredentialStore.SetInitialPasswordAsync(cs, bob.Id, bobPassword));
 
@@ -95,6 +93,8 @@ public class PasswordRecoveryBrowserTests
                 ["HIC_MAIL_TRUSTED_RESET_ORIGIN"] = origin,
                 ["HIC_MAIL_CAPTURE_ENABLED"] = "true",
                 ["HIC_PASSWORD_RESET_KEY"] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)),
+                ["HIC_REGISTRATION_ENABLED"] = "true",
+                ["HIC_REGISTRATION_KEY"] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)),
                 ["Logging__LogLevel__Default"] = "Warning",
             };
             var previous = settings.ToDictionary(pair => pair.Key, pair => Environment.GetEnvironmentVariable(pair.Key));
@@ -106,6 +106,9 @@ public class PasswordRecoveryBrowserTests
             {
                 await db.ExecuteAsync(PersonalTaskSchema.MigrationSql);
                 await db.ExecuteAsync(PersonalConversationSchema.MigrationSql);
+                await db.ExecuteAsync(RegistrationInviteSchema.MigrationSql);
+                var inviteStore = new RegistrationInviteStore(cs, Convert.FromBase64String(settings["HIC_REGISTRATION_KEY"]!));
+                var invite = Assert.IsType<string>(await inviteStore.IssueAsync("carol@example.test"));
                 foreach (var pair in settings) Environment.SetEnvironmentVariable(pair.Key, pair.Value);
                 appTask = Task.Run(() =>
                     typeof(UserIdentityStore).Assembly.EntryPoint!.Invoke(null, [Array.Empty<string>()]));
@@ -272,11 +275,18 @@ public class PasswordRecoveryBrowserTests
                 await Assertions.Expect(recoveryPage.GetByRole(AriaRole.Heading, new() { Name = "Alice private conversation" })).ToBeVisibleAsync();
                 // All browser contexts share the loopback login rate limit.
                 // Reuse Bob's verified session to stay within five login requests.
-                phase = "signing in and refreshing a third account";
+                phase = "registering and signing in a third account";
                 await using var carolContext = await browser.NewContextAsync(new() { IgnoreHTTPSErrors = true });
                 carolContext.SetDefaultTimeout(45000);
                 var carolPage = await carolContext.NewPageAsync();
                 await carolPage.GotoAsync(origin);
+                await carolPage.GetByRole(AriaRole.Button, new() { Name = "Register with an invite" }).ClickAsync();
+                await carolPage.GetByLabel("Invitation code").FillAsync(invite);
+                await carolPage.GetByLabel("Username").FillAsync("carol");
+                await carolPage.GetByLabel("New password").FillAsync(carolPassword);
+                await carolPage.GetByRole(AriaRole.Button, new() { Name = "Create account" }).ClickAsync();
+                await Assertions.Expect(carolPage.GetByRole(AriaRole.Status)).ToContainTextAsync("Account created");
+                Assert.False(carolPage.Url.Contains(invite, StringComparison.Ordinal));
                 await SubmitLogin(carolPage, "carol@example.test", carolPassword);
                 await Assertions.Expect(carolPage.GetByText("carol@example.test")).ToBeVisibleAsync();
                 await carolPage.GetByRole(AriaRole.Button, new() { Name = "Refresh session" }).ClickAsync();
@@ -381,6 +391,7 @@ public class PasswordRecoveryBrowserTests
                     await db.ExecuteAsync("drop table if exists execution_plans restrict;");
                     await db.ExecuteAsync("drop table if exists hic_personal_tasks restrict;");
                     await db.ExecuteAsync("drop table if exists hic_personal_conversations restrict;");
+                    await db.ExecuteAsync("drop table if exists hic_registration_invites restrict;");
                 }
             }
         });
