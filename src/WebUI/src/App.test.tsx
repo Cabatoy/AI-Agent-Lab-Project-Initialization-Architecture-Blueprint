@@ -24,7 +24,7 @@ beforeEach(() => {
     controlPlane: 'ok', postgres: 'ok', redis: 'ok', worker: 'not-checked',
   });
 });
-afterEach(() => { cleanup(); window.localStorage.clear(); vi.clearAllMocks(); });
+afterEach(() => { cleanup(); window.localStorage.clear(); vi.restoreAllMocks(); vi.clearAllMocks(); });
 
 describe('dashboard', () => {
   it('renders only authoritative counts and raw unknown statuses without executing untrusted markup', async () => {
@@ -42,6 +42,12 @@ describe('dashboard', () => {
 
   it('keeps focus on detail heading and returns it to the originating task', async () => {
     vi.mocked(api.tasks).mockResolvedValue([item]);
+    const getClientRects = Element.prototype.getClientRects;
+    vi.spyOn(Element.prototype, 'getClientRects').mockImplementation(function (this: Element) {
+      return this.matches('button[data-task-id]')
+        ? [new DOMRect()] as unknown as DOMRectList
+        : getClientRects.call(this);
+    });
     render(<App />);
     fireEvent.click(await screen.findByRole('button', { name: item.title }));
     await waitFor(() => expect(screen.getByRole('heading', { level: 2, name: item.title })).toHaveFocus());
