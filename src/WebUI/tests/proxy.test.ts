@@ -86,6 +86,23 @@ describe('local development proxy', () => {
     if (upstream) await close(upstream);
   });
 
+  it('only forwards same-origin registration POSTs with CSRF and a bounded JSON payload', async () => {
+    const path = `${origin}/api/auth/register`;
+    const headers = { origin, 'content-type': 'application/json', 'x-hic-csrf': 'token',
+      cookie: 'hic-antiforgery=synthetic; unrelated=private' };
+    const body = JSON.stringify({ token: 'A'.repeat(43) + '=', username: 'pilot', password: 'synthetic-password' });
+    expect((await fetch(path, { method: 'POST', headers, body })).status).toBe(201);
+    expect(received.at(-1)).toMatchObject({ method: 'POST', url: '/auth/register', body });
+    expect(received.at(-1)?.headers.cookie).toBe('hic-antiforgery=synthetic');
+    received.length = 0;
+    expect((await fetch(path)).status).toBe(403);
+    expect((await fetch(path, { method: 'POST', headers: { ...headers, origin: 'https://attacker.example' }, body })).status).toBe(403);
+    expect((await fetch(path, { method: 'POST', headers: { ...headers, 'x-hic-csrf': '' }, body })).status).toBe(403);
+    expect((await fetch(path, { method: 'POST', headers, body: JSON.stringify({ token: 'bad', username: 'pilot', password: 'synthetic-password' }) })).status).toBe(400);
+    expect((await fetch(path, { method: 'POST', headers, body: 'x'.repeat(8193) })).status).toBe(413);
+    expect(received).toEqual([]);
+  });
+
   it('keeps the existing GET endpoints working', async () => {
     for (const path of ['/api/health', '/api/tasks', '/api/plans', '/api/diagnostics/local', `/api/tasks/${created.id}`]) {
       expect((await fetch(`${origin}${path}`)).status).toBe(200);
