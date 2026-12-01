@@ -105,6 +105,7 @@ builder.Services.AddRateLimiter(options =>
 {
     options.AddPolicy("hic-user-login", HicLoginRateLimit.ForRequest);
     options.AddPolicy("hic-password-recovery", HicLoginRateLimit.ForRequest);
+    options.AddPolicy("hic-registration", HicLoginRateLimit.ForRequest);
     options.OnRejected = async (context, cancellationToken) =>
     {
         context.HttpContext.Response.StatusCode = StatusCodes.Status429TooManyRequests;
@@ -307,6 +308,8 @@ app.MapGet("/account/me", async (HttpContext context, CancellationToken cancella
 
 PasswordRecoveryEndpoints.Map(app, postgresConnectionString, trustedAuthOrigin,
     builder.Configuration["HIC_MAIL_TRUSTED_RESET_ORIGIN"], passwordResetStore);
+
+RegistrationEndpoints.Map(app, postgresConnectionString, trustedAuthOrigin, builder.Configuration);
 
 PersonalTaskEndpoints.Map(app, postgresConnectionString, trustedAuthOrigin);
 PersonalConversationEndpoints.Map(app, postgresConnectionString, trustedAuthOrigin);
