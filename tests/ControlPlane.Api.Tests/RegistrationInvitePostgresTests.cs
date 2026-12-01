@@ -43,6 +43,30 @@ public class RegistrationInvitePostgresTests
             Assert.False(await store.RedeemAsync(expired, "expired", "synthetic-password"));
         });
 
+    [PostgresFact]
+    public Task SeparateInvitesForSameEmailCreateOnlyOneAccount() =>
+        WithStore(async (connectionString, connection, store) =>
+        {
+            var first = await store.IssueAsync("alice@example.test");
+            var second = await store.IssueAsync(" ALICE@EXAMPLE.TEST ");
+            Assert.NotNull(first);
+            Assert.NotNull(second);
+            Assert.NotEqual(first, second);
+
+            var outcomes = await Task.WhenAll(
+                store.RedeemAsync(first, "alice-one", "first-synthetic-password"),
+                store.RedeemAsync(second, "alice-two", "second-synthetic-password"));
+            Assert.Single(outcomes, outcome => outcome);
+
+            var account = await UserIdentityStore.FindByEmailAsync(connectionString, "alice@example.test");
+            Assert.NotNull(account);
+            Assert.Equal(outcomes[0] ? "alice-one" : "alice-two", account.NormalizedUsername);
+            Assert.True(await LocalCredentialStore.VerifyAsync(connectionString, account.Id,
+                outcomes[0] ? "first-synthetic-password" : "second-synthetic-password"));
+            Assert.Equal(1, await connection.ExecuteScalarAsync<int>(
+                "select count(*)::int from hic_registration_invites where redeemed_at_utc is not null;"));
+        });
+
     private static Task WithStore(Func<string, Npgsql.NpgsqlConnection, RegistrationInviteStore, Task> test) =>
         TaskTransitionPostgresTests.WithDatabase(async (connectionString, connection, _) =>
         {
