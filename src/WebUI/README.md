@@ -118,6 +118,24 @@ kontratı için Web UI login ekranı ve kişisel görev entegrasyonu vardır.
 Kişisel görevler için `010-user-identities.sql` sonrasında
 `014-personal-tasks.sql` gereklidir; uygulama migration'ı otomatik çalıştırmaz.
 
+Kişisel konuşma mesajları için mevcut bir veritabanında, yeni mesaj endpoint'i
+istek kabul etmeden önce schema'nın hazır olduğunu doğrulayın:
+
+1. `010-user-identities.sql` uygulanmış olmalıdır. Konuşma tabloları henüz
+   yoksa, ardından `015-personal-conversations.sql` uygulanır.
+2. `015` sonrasında, henüz uygulanmamışsa
+   [016-personal-conversation-messages.sql](../ControlPlane/Migrations/016-personal-conversation-messages.sql)
+   uygulanır. `017-registration-invites.sql` davetli kayıt içindir ve mesaj
+   tablosunun önkoşulu değildir.
+3. Migration'lar manuel, opt-in ve otomatik başlangıç işleminin dışındadır;
+   dosyalar tekrar çalıştırılabilir değildir. Önce mevcut schema durumunu
+   doğrulayın; uygulanmış migration'ı yeniden çalıştırmayın. `016` eksikse
+   mesaj okuma ve gönderme uçları veritabanı hatası verir.
+
+Önce yalnız ayrı, disposable PostgreSQL üzerinde doğrulama yapın. Mevcut bir
+veritabanına uygulama veya servisi yeniden başlatma için ayrıca açık onay
+gerekir; bu not uygulama ya da deployment izni değildir.
+
 Bu sınırlı auth işi genel authentication veya authorization tamamlandı demek
 değildir ve Control Plane'i doğrudan erişime karşı korumaz. `/account/me`
 yalnız sunucunun cookie principal'ından gelen HIC UUID'sine bağlanır. `/health`,
