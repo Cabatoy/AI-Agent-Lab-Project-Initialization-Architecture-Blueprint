@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { api, ApiError, type HicAccount } from './api';
 import { PasswordRecovery } from './PasswordRecovery';
+import { Registration } from './Registration';
 import { PersonalTasks } from './PersonalTasks';
 import { PersonalConversations } from './PersonalConversations';
 
@@ -15,6 +16,7 @@ const signInLocales = {
     signIn: 'Sign in',
     signingIn: 'Signing in…',
     forgot: 'Forgot password?',
+    register: 'Register with an invite',
   },
   tr: {
     language: 'Giriş dili',
@@ -26,6 +28,7 @@ const signInLocales = {
     signIn: 'Giriş yap',
     signingIn: 'Giriş yapılıyor…',
     forgot: 'Şifremi unuttum',
+    register: 'Davetiye ile kayıt ol',
   },
 } as const;
 
@@ -77,6 +80,7 @@ export function AuthExperience({ onOpenPreview }: { onOpenPreview: () => void })
   const [status, setStatus] = useState<AuthStatus>('checking');
   const [resetToken, setResetToken] = useState(() => new URLSearchParams(window.location.search).get('reset_token') ?? '');
   const [recovering, setRecovering] = useState(() => Boolean(resetToken));
+  const [registering, setRegistering] = useState(false);
   // Scrub bearer token before passive effects can start authentication HTTP requests.
   useLayoutEffect(() => {
     if (!resetToken) return;
@@ -205,8 +209,10 @@ export function AuthExperience({ onOpenPreview }: { onOpenPreview: () => void })
     return () => { active = false; window.clearInterval(timer); window.removeEventListener('focus', onFocus); };
   }, [status, account, sessionEnded]);
 
-  return <main className="auth-page">
-    <section className="auth-panel" aria-labelledby="auth-title">
+  const showWorkspace = status === 'signed-in' && account !== null && !recovering;
+
+  return <main className={showWorkspace ? 'auth-page workspace-page' : 'auth-page'}>
+    <section className={showWorkspace ? 'auth-panel workspace-panel' : 'auth-panel'} aria-labelledby="auth-title">
       <div className="auth-brand"><span className="brand-mark" aria-hidden="true">H</span><span>HIC · CONTROL PLANE</span></div>
       {status === 'checking' ? <>
         <h1 id="auth-title">Checking your session</h1>
@@ -215,7 +221,10 @@ export function AuthExperience({ onOpenPreview }: { onOpenPreview: () => void })
         <h1 id="auth-title">Sign-out needs confirmation</h1>
         {error && <p className="auth-error" role="alert">{error}</p>}
         <button className="primary" type="button" onClick={signOut}>Retry sign out</button>
-      </> : recovering ? <PasswordRecovery initialToken={resetToken} onBack={() => { setRecovering(false); setResetToken(''); }} /> : status === 'signed-in' && account ? <>
+      </> : recovering ? <PasswordRecovery initialToken={resetToken} onBack={() => { setRecovering(false); setResetToken(''); }} /> : registering && status === 'signed-out' ?
+        <Registration onBack={() => setRegistering(false)} onComplete={name => {
+          setIdentifier(name); setRegistering(false); setNotice('Account created. Sign in with your new credentials.');
+        }} /> : status === 'signed-in' && account ? <>
         <p className="eyebrow">PERSONAL ACCOUNT</p>
         <h1 id="auth-title">You are signed in</h1>
         <p className="auth-subtitle">This identity is verified by the current server session.</p>
@@ -233,8 +242,10 @@ export function AuthExperience({ onOpenPreview }: { onOpenPreview: () => void })
             {operation === 'checking' ? 'Checking…' : 'Refresh session'}
           </button>
         </div>
-        <PersonalTasks key={account.id} onSessionEnded={sessionEnded} />
-        <PersonalConversations key={`conversations:${account.id}`} onSessionEnded={sessionEnded} />
+        <div className="workspace-grid">
+          <PersonalTasks key={account.id} onSessionEnded={sessionEnded} />
+          <PersonalConversations key={`conversations:${account.id}`} onSessionEnded={sessionEnded} />
+        </div>
       </> : <div lang={locale}>
         <label htmlFor="hic-sign-in-language">{copy.language}</label>{' '}
         <select id="hic-sign-in-language" value={locale} onChange={event => changeLocale(event.target.value)}>
@@ -278,6 +289,9 @@ export function AuthExperience({ onOpenPreview }: { onOpenPreview: () => void })
         <button className="text-button forgot-password" type="button"
           onClick={() => { setError(null); setNotice(null); setRecovering(true); }}>
           {copy.forgot}
+        </button>
+        <button className="text-button" type="button" onClick={() => { setError(null); setNotice(null); setRegistering(true); }}>
+          {copy.register}
         </button>
       </div>}
       <aside className="auth-preview-note" aria-label="Developer preview boundary">

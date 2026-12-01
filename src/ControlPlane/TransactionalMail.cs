@@ -212,11 +212,14 @@ public sealed class TransactionalMailTemplateRenderer
         throw new TransactionalMailValidationException($"Unknown template key.");
     }
 
+    internal static bool IsValidRecipient(string recipient) =>
+        recipient.Length <= 254 && EmailPattern.IsMatch(recipient);
+
     private void ValidateIntent(MailIntent intent)
     {
         if (intent.Version != MailIntent.ContractVersion)
             throw new TransactionalMailValidationException("Unsupported mail contract version.");
-        if (!EmailPattern.IsMatch(intent.Recipient) || intent.Recipient.Length > 254)
+        if (!IsValidRecipient(intent.Recipient))
             throw new TransactionalMailValidationException("Recipient is not a valid email address.");
         if (intent.Locale is not ("tr" or "en"))
             throw new TransactionalMailValidationException("Only TR/EN locales are supported.");

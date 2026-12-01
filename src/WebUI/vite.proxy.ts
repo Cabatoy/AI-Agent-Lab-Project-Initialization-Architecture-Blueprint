@@ -1,9 +1,9 @@
 import http from 'node:http';
 import type { Plugin } from 'vite';
-import { COMMAND_CENTER_HEADER, COMMAND_CENTER_HEADER_VALUE, MAX_REQUEST_BYTES, validateCreateTask } from './src/limits';
+import { COMMAND_CENTER_HEADER, COMMAND_CENTER_HEADER_VALUE, MAX_REQUEST_BYTES, registrationPasswordFitsLogin, validateCreateTask } from './src/limits';
 
 const readPath = /^\/api\/(?:health|tasks|plans|diagnostics\/local|tasks\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
-const userAuthPath = /^\/api\/(?:auth\/(?:csrf|session|login|logout|password\/(?:forgot|reset))|account\/me)$/;
+const userAuthPath = /^\/api\/(?:auth\/(?:csrf|session|login|logout|register|password\/(?:forgot|reset))|account\/me)$/;
 const personalTaskPath = /^\/api\/personal\/tasks(?:\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?$/i;
 const personalConversationPath = /^\/api\/personal\/conversations(?:\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?$/i;
 const personalMessagePath = /^\/api\/personal\/conversations\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/messages$/i;
@@ -139,13 +139,14 @@ async function userAuthRequest(
   const isLogout = req.method === 'POST' && path === '/api/auth/logout';
   const isForgot = req.method === 'POST' && path === '/api/auth/password/forgot';
   const isReset = req.method === 'POST' && path === '/api/auth/password/reset';
+  const isRegister = req.method === 'POST' && path === '/api/auth/register';
   const isPersonalCreate = req.method === 'POST' && path === '/api/personal/tasks';
   const isConversationCreate = req.method === 'POST' && path === '/api/personal/conversations';
   const isMessageCreate = req.method === 'POST' && personalMessagePath.test(path);
   const isPersonal = personalTaskPath.test(path);
   const forwardedProto = origin.startsWith('https://') ? 'https' : 'http';
-  if ((!isGet && !isLogin && !isLogout && !isForgot && !isReset && !isPersonalCreate && !isConversationCreate && !isMessageCreate) ||
-      (isGet && (path === '/api/auth/password/forgot' || path === '/api/auth/password/reset')))
+  if ((!isGet && !isLogin && !isLogout && !isForgot && !isReset && !isRegister && !isPersonalCreate && !isConversationCreate && !isMessageCreate) ||
+      (isGet && (path === '/api/auth/password/forgot' || path === '/api/auth/password/reset' || path === '/api/auth/register')))
     return reject(res, 403, 'Authentication endpoint is not allowlisted.', true);
   if (header(req, 'proxy-authorization') !== undefined || header(req, 'authorization') !== undefined)
     return reject(res, 403, 'Authentication credentials were rejected.', true);
@@ -186,7 +187,7 @@ async function userAuthRequest(
   if (encoding !== undefined && encoding.toLowerCase() !== 'identity')
     return reject(res, 415, 'Encoded request bodies are not accepted.', true);
   const declared = Number(header(req, 'content-length') ?? '0');
-  const maxBytes = isMessageCreate ? 32768 : isPersonal ? 16384 : MAX_AUTH_REQUEST_BYTES;
+  const maxBytes = isMessageCreate ? 32768 : isRegister ? 8192 : isPersonal ? 16384 : MAX_AUTH_REQUEST_BYTES;
   if (Number.isFinite(declared) && declared > maxBytes)
     return reject(res, 413, 'Request body is too large.', true);
 
@@ -205,6 +206,18 @@ async function userAuthRequest(
     forward(req, res, target, 'POST', path.slice(4), timeouts.upstreamTimeoutMs,
       JSON.stringify({ text: fields.text }), undefined,
       userAuthCookies(req), origin, csrfToken, false, forwardedProto);
+    return;
+  }
+  if (isRegister) {
+    if (Object.keys(fields).length !== 3 || typeof fields.token !== 'string' ||
+        !/^[A-Za-z0-9+/]{43}=$/.test(fields.token) || typeof fields.username !== 'string' ||
+        !fields.username.trim() || fields.username.length > 64 || fields.username.includes('@') ||
+        typeof fields.password !== 'string' || fields.password.length < 12 || fields.password.length > 1024 ||
+        !registrationPasswordFitsLogin(fields.password))
+      return reject(res, 400, 'Registration could not be completed.');
+    forward(req, res, target, 'POST', path.slice(4), timeouts.upstreamTimeoutMs,
+      JSON.stringify({ token: fields.token, username: fields.username, password: fields.password }),
+      undefined, userAuthCookies(req), origin, csrfToken, true, forwardedProto);
     return;
   }
   if (isConversationCreate) {

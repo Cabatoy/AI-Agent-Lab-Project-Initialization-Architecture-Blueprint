@@ -6,6 +6,11 @@ export const MAX_REQUEST_BYTES = 64 * 1024;
 export const COMMAND_CENTER_HEADER = 'X-HIC-Request';
 export const COMMAND_CENTER_HEADER_VALUE = 'command-center';
 
+export function registrationPasswordFitsLogin(password: string): boolean {
+  // Reserve the worst-case JSON encoding for a 320-character login identifier.
+  return new TextEncoder().encode(JSON.stringify({ identifier: '\0'.repeat(320), password })).length <= 4096;
+}
+
 export interface CreateTaskInput { title: string; description: string }
 
 export type CreateTaskValidation = { ok: true; value: CreateTaskInput } | { ok: false; error: string };

@@ -7,7 +7,7 @@ import { apiTarget, localApiProxy, type ProxyOptions } from '../vite.proxy';
 import { DESCRIPTION_MAX_LENGTH, MAX_REQUEST_BYTES } from '../src/limits';
 
 type Recorded = { method?: string; url?: string; headers: http.IncomingHttpHeaders; body: string };
-type Mode = 'ok' | 'error' | 'hang' | 'reset' | 'malformed';
+type Mode = 'ok' | 'error' | 'hang' | 'reset' | 'malformed' | 'registration-disabled';
 
 const created = {
   id: '01234567-89ab-cdef-0123-456789abcdef', title: 'Synthetic', description: 'Synthetic request',
@@ -58,6 +58,7 @@ describe('local development proxy', () => {
         if (mode === 'hang') return;
         if (mode === 'reset') { req.socket.destroy(); return; }
         if (mode === 'error') { res.writeHead(500, { 'content-type': 'application/json' }).end('{"error":"boom"}'); return; }
+        if (mode === 'registration-disabled') { res.writeHead(503).end(); return; }
         if (mode === 'malformed') { res.writeHead(201, { 'content-type': 'application/json' }).end('{not json'); return; }
         if (req.url === '/auth/csrf') {
           res.writeHead(200, { 'content-type': 'application/json', 'set-cookie': 'hic-antiforgery=synthetic; HttpOnly; SameSite=Strict; Path=/' })
@@ -84,6 +85,43 @@ describe('local development proxy', () => {
   afterAll(async () => {
     await vite?.close();
     if (upstream) await close(upstream);
+  });
+
+  it('only forwards same-origin registration POSTs with CSRF and a bounded JSON payload', async () => {
+    const path = `${origin}/api/auth/register`;
+    const headers = { origin, 'content-type': 'application/json', 'x-hic-csrf': 'token',
+      cookie: 'hic-antiforgery=synthetic; unrelated=private' };
+    const body = JSON.stringify({ token: 'A'.repeat(43) + '=', username: 'pilot', password: 'synthetic-password' });
+    expect((await fetch(path, { method: 'POST', headers, body })).status).toBe(201);
+    expect(received.at(-1)).toMatchObject({ method: 'POST', url: '/auth/register', body });
+    expect(received.at(-1)?.headers.cookie).toBe('hic-antiforgery=synthetic');
+    received.length = 0;
+    expect((await fetch(path)).status).toBe(403);
+    expect((await fetch(path, { method: 'POST', headers: { ...headers, origin: 'https://attacker.example' }, body })).status).toBe(403);
+    expect((await fetch(path, { method: 'POST', headers: { ...headers, 'x-hic-csrf': '' }, body })).status).toBe(403);
+    expect((await fetch(path, { method: 'POST', headers, body: JSON.stringify({ token: 'bad', username: 'pilot', password: 'synthetic-password' }) })).status).toBe(400);
+    expect((await fetch(path, { method: 'POST', headers, body: 'x'.repeat(8193) })).status).toBe(413);
+    expect(received).toEqual([]);
+  });
+
+  it('propagates unavailable registration instead of treating it as success', async () => {
+    mode = 'registration-disabled';
+    const response = await fetch(`${origin}/api/auth/register`, {
+      method: 'POST',
+      headers: { origin, 'content-type': 'application/json', 'x-hic-csrf': 'token' },
+      body: JSON.stringify({ token: 'A'.repeat(43) + '=', username: 'pilot', password: 'synthetic-password' }),
+    });
+    expect(response.status).toBe(503);
+  });
+
+  it('rejects registration passwords that cannot fit a login request', async () => {
+    const response = await fetch(`${origin}/api/auth/register`, {
+      method: 'POST',
+      headers: { origin, 'content-type': 'application/json', 'x-hic-csrf': 'token' },
+      body: JSON.stringify({ token: 'A'.repeat(43) + '=', username: 'pilot', password: '\u0001'.repeat(700) }),
+    });
+    expect(response.status).toBe(400);
+    expect(received).toEqual([]);
   });
 
   it('keeps the existing GET endpoints working', async () => {
