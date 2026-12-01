@@ -31,3 +31,7 @@ implementation for exclusive claims, lease renewal, expiry-based recovery,
 idempotent event recording, and terminal handover states. It is not a
 production service or a permission grant. Until a shared deployment is
 approved and verified, competing automated coordinators must not be enabled.
+An active claim is renewed only by the same agent and lease token. Tokens are
+never reused, including after expiry or reassignment. A released task may be
+claimed again with a fresh token; completed and blocked tasks are terminal and
+cannot be reopened through this reference.

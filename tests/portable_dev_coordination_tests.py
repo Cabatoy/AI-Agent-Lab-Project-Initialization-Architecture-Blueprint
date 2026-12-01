@@ -2,6 +2,7 @@ import importlib.util
 import sqlite3
 import sys
 import tempfile
+import threading
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
@@ -37,9 +38,46 @@ class PortableDevelopmentCoordinationTests(unittest.TestCase):
                 now=datetime(2026, 12, 1, 20, 1, tzinfo=UTC),
             )
             self.assertEqual(reassigned.agent_id, "agent-b")
+            with self.assertRaises(MODULE.ClaimConflict):
+                coordinator.claim(243, "agent-a", "lease-a", 30, now=now)
+            with self.assertRaises(MODULE.InvalidClaim):
+                coordinator.claim(
+                    243,
+                    "agent-a",
+                    "lease-a",
+                    30,
+                    now=datetime(2026, 12, 1, 20, 2, tzinfo=UTC),
+                )
+            with self.assertRaises(MODULE.InvalidClaim):
+                coordinator.heartbeat(
+                    243,
+                    "lease-a",
+                    30,
+                    now=datetime(2026, 12, 1, 20, 1, tzinfo=UTC),
+                )
+            with self.assertRaises(MODULE.InvalidClaim):
+                coordinator.release(
+                    243,
+                    "lease-a",
+                    now=datetime(2026, 12, 1, 20, 1, tzinfo=UTC),
+                )
             coordinator.close()
 
-    def test_heartbeat_and_release_require_the_current_lease(self):
+    def test_claim_renewal_requires_matching_agent_and_token(self):
+        with tempfile.TemporaryDirectory() as directory:
+            coordinator = MODULE.TaskCoordinator(Path(directory) / "coordination.sqlite")
+            now = datetime(2026, 12, 1, 20, 0, tzinfo=UTC)
+            coordinator.claim(242, "agent-a", "lease-a", 30, now=now)
+
+            renewed = coordinator.claim(242, "agent-a", "lease-a", 60, now=now)
+            self.assertEqual(renewed.lease_expires_at, datetime(2026, 12, 1, 20, 1, tzinfo=UTC))
+            with self.assertRaises(MODULE.ClaimConflict):
+                coordinator.claim(242, "agent-b", "lease-a", 30, now=now)
+            with self.assertRaises(MODULE.ClaimConflict):
+                coordinator.claim(242, "agent-a", "lease-b", 30, now=now)
+            coordinator.close()
+
+    def test_heartbeat_and_release_require_an_unexpired_current_lease(self):
         with tempfile.TemporaryDirectory() as directory:
             coordinator = MODULE.TaskCoordinator(Path(directory) / "coordination.sqlite")
             now = datetime(2026, 12, 1, 20, 0, tzinfo=UTC)
@@ -48,13 +86,100 @@ class PortableDevelopmentCoordinationTests(unittest.TestCase):
             with self.assertRaises(MODULE.InvalidClaim):
                 coordinator.heartbeat(242, "wrong-lease", 30, now=now)
 
-            heartbeat = coordinator.heartbeat(242, "lease-a", 30, now=now)
+            heartbeat = coordinator.heartbeat(242, "lease-a", 60, now=now)
             self.assertGreater(heartbeat.lease_expires_at, now)
-            coordinator.release(242, "lease-a", "completed")
+            with self.assertRaises(ValueError):
+                coordinator.heartbeat(242, "lease-a", 0, now=now)
+            coordinator.release(
+                242,
+                "lease-a",
+                "completed",
+                now=datetime(2026, 12, 1, 20, 0, 59, tzinfo=UTC),
+            )
 
             with self.assertRaises(MODULE.InvalidClaim):
                 coordinator.release(242, "lease-a")
             coordinator.close()
+
+    def test_expired_lease_cannot_be_renewed_or_released(self):
+        with tempfile.TemporaryDirectory() as directory:
+            coordinator = MODULE.TaskCoordinator(Path(directory) / "coordination.sqlite")
+            now = datetime(2026, 12, 1, 20, 0, tzinfo=UTC)
+            coordinator.claim(242, "agent-a", "lease-a", 30, now=now)
+            expired_at = datetime(2026, 12, 1, 20, 0, 30, tzinfo=UTC)
+
+            with self.assertRaises(MODULE.InvalidClaim):
+                coordinator.heartbeat(242, "lease-a", 30, now=expired_at)
+            with self.assertRaises(MODULE.InvalidClaim):
+                coordinator.release(242, "lease-a", "completed", now=expired_at)
+
+            reassigned = coordinator.claim(
+                242,
+                "agent-b",
+                "lease-b",
+                30,
+                now=expired_at,
+            )
+            self.assertEqual(reassigned.agent_id, "agent-b")
+            coordinator.close()
+
+    def test_released_tasks_reopen_with_new_tokens_but_terminal_tasks_do_not(self):
+        with tempfile.TemporaryDirectory() as directory:
+            coordinator = MODULE.TaskCoordinator(Path(directory) / "coordination.sqlite")
+            now = datetime(2026, 12, 1, 20, 0, tzinfo=UTC)
+            coordinator.claim(242, "agent-a", "lease-a", 30, now=now)
+            coordinator.release(242, "lease-a", "released", now=now)
+
+            reopened = coordinator.claim(242, "agent-b", "lease-b", 30, now=now)
+            self.assertEqual(reopened.agent_id, "agent-b")
+            coordinator.release(242, "lease-b", "completed", now=now)
+            with self.assertRaises(MODULE.TerminalTask):
+                coordinator.claim(242, "agent-c", "lease-c", 30, now=now)
+            coordinator.claim(243, "agent-a", "lease-d", 30, now=now)
+            coordinator.release(243, "lease-d", "blocked", now=now)
+            with self.assertRaises(MODULE.TerminalTask):
+                coordinator.claim(243, "agent-b", "lease-e", 30, now=now)
+            coordinator.close()
+
+    def test_competing_connections_allow_only_one_claim(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "coordination.sqlite"
+            setup = MODULE.TaskCoordinator(path)
+            setup.close()
+            barrier = threading.Barrier(2)
+            results = []
+            results_lock = threading.Lock()
+            now = datetime(2026, 12, 1, 20, 0, tzinfo=UTC)
+
+            def attempt(agent_id, lease_id):
+                coordinator = MODULE.TaskCoordinator(path)
+                barrier.wait()
+                try:
+                    result = coordinator.claim(
+                        243,
+                        agent_id,
+                        lease_id,
+                        30,
+                        now=now,
+                    )
+                except MODULE.ClaimConflict as error:
+                    result = error
+                finally:
+                    coordinator.close()
+                with results_lock:
+                    results.append(result)
+
+            threads = [
+                threading.Thread(target=attempt, args=("agent-a", "lease-a")),
+                threading.Thread(target=attempt, args=("agent-b", "lease-b")),
+            ]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+
+            self.assertEqual(sum(isinstance(result, MODULE.ClaimConflict) for result in results), 1)
+            self.assertEqual(sum(isinstance(result, MODULE.Claim) for result in results), 1)
 
     def test_duplicate_events_are_idempotent(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -77,6 +202,49 @@ class PortableDevelopmentCoordinationTests(unittest.TestCase):
                 second.claim(243, "agent-b", "lease-b", 30, now=now)
             second.close()
 
+    def test_existing_claim_tokens_are_backfilled_on_upgrade(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "coordination.sqlite"
+            connection = sqlite3.connect(path)
+            connection.executescript(
+                """
+                CREATE TABLE task_claims (
+                    issue_number INTEGER PRIMARY KEY,
+                    agent_id TEXT NOT NULL,
+                    lease_id TEXT NOT NULL UNIQUE,
+                    lease_expires_at TEXT NOT NULL,
+                    state TEXT NOT NULL
+                );
+                CREATE TABLE development_events (
+                    event_id TEXT PRIMARY KEY,
+                    issue_number INTEGER,
+                    payload TEXT NOT NULL,
+                    recorded_at TEXT NOT NULL
+                );
+                """
+            )
+            connection.execute(
+                """
+                INSERT INTO task_claims
+                    (issue_number, agent_id, lease_id, lease_expires_at, state)
+                VALUES (243, 'agent-a', 'historical-lease', ?, 'released')
+                """,
+                ("2026-12-01T20:00:30+00:00",),
+            )
+            connection.commit()
+            connection.close()
+
+            coordinator = MODULE.TaskCoordinator(path)
+            with self.assertRaises(MODULE.InvalidClaim):
+                coordinator.claim(
+                    244,
+                    "agent-b",
+                    "historical-lease",
+                    30,
+                    now=datetime(2026, 12, 1, 20, 1, tzinfo=UTC),
+                )
+            coordinator.close()
+
     def test_database_uses_only_local_sqlite_state(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "coordination.sqlite"
@@ -90,7 +258,7 @@ class PortableDevelopmentCoordinationTests(unittest.TestCase):
                 )
             }
             connection.close()
-            self.assertEqual(tables, {"task_claims", "development_events"})
+            self.assertEqual(tables, {"task_claims", "lease_tokens", "development_events"})
 
 
 if __name__ == "__main__":

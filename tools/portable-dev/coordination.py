@@ -32,7 +32,11 @@ class ClaimConflict(Exception):
 
 
 class InvalidClaim(Exception):
-    """Raised when a heartbeat or release does not match the active claim."""
+    """Raised when a lease token does not own the active task claim."""
+
+
+class TerminalTask(Exception):
+    """Raised when a completed or blocked task is claimed again."""
 
 
 class TaskCoordinator:
@@ -56,12 +60,19 @@ class TaskCoordinator:
                 lease_expires_at TEXT NOT NULL,
                 state TEXT NOT NULL CHECK (state IN ('claimed', 'released', 'completed', 'blocked'))
             );
+            CREATE TABLE IF NOT EXISTS lease_tokens (
+                lease_id TEXT PRIMARY KEY,
+                issue_number INTEGER NOT NULL,
+                agent_id TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS development_events (
                 event_id TEXT PRIMARY KEY,
                 issue_number INTEGER,
                 payload TEXT NOT NULL,
                 recorded_at TEXT NOT NULL
             );
+            INSERT OR IGNORE INTO lease_tokens (lease_id, issue_number, agent_id)
+            SELECT lease_id, issue_number, agent_id FROM task_claims;
             """
         )
 
@@ -80,18 +91,57 @@ class TaskCoordinator:
         if issue_number < 1 or not agent_id or not lease_id or lease_seconds < 1:
             raise ValueError("issue_number, agent_id, lease_id and lease_seconds are required")
 
-        observed_at = (now or datetime.now(UTC)).astimezone(UTC)
-        expires_at = observed_at + timedelta(seconds=lease_seconds)
         self._connection.execute("BEGIN IMMEDIATE")
         try:
+            observed_at = (now or datetime.now(UTC)).astimezone(UTC)
+            expires_at = observed_at + timedelta(seconds=lease_seconds)
             row = self._connection.execute(
                 "SELECT * FROM task_claims WHERE issue_number = ?",
                 (issue_number,),
             ).fetchone()
             if row is not None:
-                active = row["state"] == "claimed" and _parse_timestamp(row["lease_expires_at"]) > observed_at
-                if active and row["lease_id"] != lease_id:
-                    raise ClaimConflict(f"issue {issue_number} is claimed by {row['agent_id']}")
+                if row["state"] in {"completed", "blocked"}:
+                    raise TerminalTask(f"issue {issue_number} is {row['state']}")
+                active = (
+                    row["state"] == "claimed"
+                    and _parse_timestamp(row["lease_expires_at"]) > observed_at
+                )
+                if active:
+                    if row["agent_id"] != agent_id or row["lease_id"] != lease_id:
+                        raise ClaimConflict(f"issue {issue_number} is claimed by {row['agent_id']}")
+                    updated = self._connection.execute(
+                        """
+                        UPDATE task_claims
+                        SET lease_expires_at = ?
+                        WHERE issue_number = ? AND agent_id = ? AND lease_id = ?
+                          AND state = 'claimed' AND lease_expires_at > ?
+                        """,
+                        (
+                            _timestamp(expires_at),
+                            issue_number,
+                            agent_id,
+                            lease_id,
+                            _timestamp(observed_at),
+                        ),
+                    ).rowcount
+                    if updated != 1:
+                        raise InvalidClaim(f"lease {lease_id} is not active")
+                    self._connection.execute("COMMIT")
+                    return Claim(issue_number, agent_id, lease_id, expires_at)
+                if row["lease_id"] == lease_id:
+                    raise InvalidClaim("an expired or released lease token cannot be reused")
+
+            token = self._connection.execute(
+                "SELECT 1 FROM lease_tokens WHERE lease_id = ?",
+                (lease_id,),
+            ).fetchone()
+            if token is not None:
+                raise InvalidClaim("lease tokens cannot be reused")
+            self._connection.execute(
+                "INSERT INTO lease_tokens (lease_id, issue_number, agent_id) VALUES (?, ?, ?)",
+                (lease_id, issue_number, agent_id),
+            )
+            if row is not None:
                 self._connection.execute(
                     """
                     UPDATE task_claims
@@ -111,7 +161,8 @@ class TaskCoordinator:
                 )
             self._connection.execute("COMMIT")
         except Exception:
-            self._connection.execute("ROLLBACK")
+            if self._connection.in_transaction:
+                self._connection.execute("ROLLBACK")
             raise
         return Claim(issue_number, agent_id, lease_id, expires_at)
 
@@ -123,33 +174,76 @@ class TaskCoordinator:
         *,
         now: Optional[datetime] = None,
     ) -> Claim:
-        observed_at = (now or datetime.now(UTC)).astimezone(UTC)
-        row = self._connection.execute(
-            "SELECT * FROM task_claims WHERE issue_number = ? AND lease_id = ?",
-            (issue_number, lease_id),
-        ).fetchone()
-        if row is None or row["state"] != "claimed" or _parse_timestamp(row["lease_expires_at"]) <= observed_at:
-            raise InvalidClaim(f"lease {lease_id} is not active")
-        expires_at = observed_at + timedelta(seconds=lease_seconds)
-        self._connection.execute(
-            "UPDATE task_claims SET lease_expires_at = ? WHERE issue_number = ? AND lease_id = ?",
-            (_timestamp(expires_at), issue_number, lease_id),
-        )
+        if issue_number < 1 or not lease_id or lease_seconds < 1:
+            raise ValueError("issue_number, lease_id and positive lease_seconds are required")
+
+        self._connection.execute("BEGIN IMMEDIATE")
+        try:
+            observed_at = (now or datetime.now(UTC)).astimezone(UTC)
+            row = self._connection.execute(
+                """
+                SELECT agent_id FROM task_claims
+                WHERE issue_number = ? AND lease_id = ? AND state = 'claimed'
+                  AND lease_expires_at > ?
+                """,
+                (issue_number, lease_id, _timestamp(observed_at)),
+            ).fetchone()
+            if row is None:
+                raise InvalidClaim(f"lease {lease_id} is not active")
+            expires_at = observed_at + timedelta(seconds=lease_seconds)
+            updated = self._connection.execute(
+                """
+                UPDATE task_claims
+                SET lease_expires_at = ?
+                WHERE issue_number = ? AND agent_id = ? AND lease_id = ?
+                  AND state = 'claimed' AND lease_expires_at > ?
+                """,
+                (
+                    _timestamp(expires_at),
+                    issue_number,
+                    row["agent_id"],
+                    lease_id,
+                    _timestamp(observed_at),
+                ),
+            ).rowcount
+            if updated != 1:
+                raise InvalidClaim(f"lease {lease_id} is not active")
+            self._connection.execute("COMMIT")
+        except Exception:
+            if self._connection.in_transaction:
+                self._connection.execute("ROLLBACK")
+            raise
         return Claim(issue_number, row["agent_id"], lease_id, expires_at)
 
-    def release(self, issue_number: int, lease_id: str, state: str = "released") -> None:
+    def release(
+        self,
+        issue_number: int,
+        lease_id: str,
+        state: str = "released",
+        *,
+        now: Optional[datetime] = None,
+    ) -> None:
         if state not in {"released", "completed", "blocked"}:
             raise ValueError("invalid terminal claim state")
-        updated = self._connection.execute(
-            """
-            UPDATE task_claims
-            SET state = ?
-            WHERE issue_number = ? AND lease_id = ? AND state = 'claimed'
-            """,
-            (state, issue_number, lease_id),
-        ).rowcount
-        if updated != 1:
-            raise InvalidClaim(f"lease {lease_id} is not active")
+        self._connection.execute("BEGIN IMMEDIATE")
+        try:
+            observed_at = (now or datetime.now(UTC)).astimezone(UTC)
+            updated = self._connection.execute(
+                """
+                UPDATE task_claims
+                SET state = ?
+                WHERE issue_number = ? AND lease_id = ? AND state = 'claimed'
+                  AND lease_expires_at > ?
+                """,
+                (state, issue_number, lease_id, _timestamp(observed_at)),
+            ).rowcount
+            if updated != 1:
+                raise InvalidClaim(f"lease {lease_id} is not active")
+            self._connection.execute("COMMIT")
+        except Exception:
+            if self._connection.in_transaction:
+                self._connection.execute("ROLLBACK")
+            raise
 
     def record_event(self, event_id: str, payload: dict, issue_number: Optional[int] = None) -> bool:
         if not event_id:

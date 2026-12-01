@@ -49,6 +49,9 @@ a deployed scheduler or production coordination service. The next slice must
 define a supported adapter boundary and cold-start handover scenario. No
 particular vendor is required. A provider lacking a needed API or agent
 runtime may require a separate supported adapter or may be ineligible.
+Claims require the matching agent and lease token to renew; expired or
+reassigned tokens cannot be reused. `released` tasks can be reclaimed with a
+new token, while `completed` and `blocked` tasks are terminal.
 
 ## Portability acceptance gate
 
