@@ -48,6 +48,6 @@ export function LocalDiagnosticsPanel() {
     </button>
     {pending && <p role="status" className="muted small">Checking local services…</p>}
     {error && <p className="notice error" role="alert">{error}</p>}
-    {result && <LocalDiagnosticsResult result={result} />}
+    <div role="status">{result && <LocalDiagnosticsResult result={result} />}</div>
   </section>;
 }
