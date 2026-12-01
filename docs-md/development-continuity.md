@@ -41,11 +41,14 @@ tests in `tests/portability_contract_tests.py`. This validates repository
 contracts only; it does not claim that a scheduler, durable claim store,
 provider adapter, or external integration is operational.
 
-The next implementation slice must provide a durable shared claim and
-handover reference implementation with restart-safe lease and event
-deduplication tests. No particular vendor is required. A provider lacking a
-needed API or agent runtime may require a separate supported adapter or may be
-ineligible.
+The durable coordination reference implementation is now in
+`tools/portable-dev/coordination.py`, with restart, expiry, competing-claim,
+heartbeat, release, and duplicate-event tests in
+`tests/portable_dev_coordination_tests.py`. It is offline reference code, not
+a deployed scheduler or production coordination service. The next slice must
+define a supported adapter boundary and cold-start handover scenario. No
+particular vendor is required. A provider lacking a needed API or agent
+runtime may require a separate supported adapter or may be ineligible.
 
 ## Portability acceptance gate
 

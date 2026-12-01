@@ -26,6 +26,8 @@ that GitHub, an agent provider, a scheduler, or a durable shared claim store
 will execute the policy. Those integrations remain explicitly unverified until
 an independent implementation is tested.
 
-Task claims, lease renewal, event deduplication, and handover currently remain
-contract requirements. Until a shared durable implementation is verified,
-competing automated coordinators must not be enabled.
+`tools/portable-dev/coordination.py` is an offline SQLite-backed reference
+implementation for exclusive claims, lease renewal, expiry-based recovery,
+idempotent event recording, and terminal handover states. It is not a
+production service or a permission grant. Until a shared deployment is
+approved and verified, competing automated coordinators must not be enabled.

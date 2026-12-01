@@ -21,4 +21,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Run provider-neutral offline contract checks
-        run: python3 -m unittest tests/portability_contract_tests.py
+        run: |
+          python3 -m unittest \
+            tests/portability_contract_tests.py \
+            tests/portable_dev_coordination_tests.py
