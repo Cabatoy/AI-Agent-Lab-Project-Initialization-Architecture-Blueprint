@@ -1,0 +1,21 @@
+# HIC — Universal development entry point
+
+## Start here
+
+This repository is the source of truth for HIC development, independent of any AI vendor, account, conversation history, or developer workstation. The legacy local Developer Relay is retired by owner decision; see [#242](https://github.com/Cabatoy/AI-Agent-Lab-Project-Initialization-Architecture-Blueprint/issues/242). Do not reintroduce it. Product AgentBridge, Worker, Control Plane and execution approval boundaries are separate and must be preserved.
+
+Read [development continuity](docs-md/development-continuity.md), then the [handoff](docs-md/continuation.md), [vision](docs-md/00-project-vision.md), [principles](docs-md/01-architecture-principles.md), [decisions](docs-md/02-current-decisions.md), [open questions](docs-md/03-open-questions.md), [roadmap](docs-md/05-implementation-roadmap.md), [README](README.md), and [existing safety and development instructions](.github/copilot-instructions.md). Inspect the live default branch, open issues, open PRs, CI and actual execution capabilities before choosing work. Historical documents are evidence, not current runtime status.
+
+## Authority and safety
+
+- Current explicit owner decisions and approved repository policy control scope. Preserve restrictive safety/approval gates; if older instructions conflict, document the discrepancy and seek resolution rather than silently broadening permissions.
+- No corporate resources, production deployment, live migration, external data deletion, new paid infrastructure or secret disclosure. No real agent execution or runtime enablement without the existing required approval.
+- Work only in the personal HIC repository. Use least-privilege credentials supplied outside Git; never commit, print, or request raw secrets in issue/PR text.
+- Use isolated branches, small changes, tests, and PR review. Required CI must pass for the exact head; missing checks are not success. Never bypass protections or force-push shared branches.
+- Report actual evidence, not inferred execution. Distinguish confirmed facts, proposals, blockers and untested claims.
+
+## Current priority
+
+Owner decision dated 2026-12-01: prioritize [#243 — platform-independent development](https://github.com/Cabatoy/AI-Agent-Lab-Project-Initialization-Architecture-Blueprint/issues/243) and [#242 — legacy Relay retirement](https://github.com/Cabatoy/AI-Agent-Lab-Project-Initialization-Architecture-Blueprint/issues/242). Do not start unrelated MVP work until the portability gate is approved. Preserve existing work; no destructive cancellation. Existing agent jobs are not assumed stopped by this file.
+
+A provider with insufficient capabilities must report the missing capability; never pretend an API credential alone grants terminal, GitHub writes, scheduling or execution. See the continuity contract for onboarding and handover. No provider-specific tool is required by this entry point.
