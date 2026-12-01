@@ -11,6 +11,6 @@ Start with the linked issue or PR and the current base commit. Read the nearest 
 
 Keep changes small and validate the normal entry points with the existing test suite. Record the tested commit and actual results in the PR. Use English in new repository material and Turkish in conversation with the maintainer.
 
-Use [hic-plan-review](.agents/skills/hic-plan-review/SKILL.md) before implementing changes to authorization, tenant boundaries, migrations, agent execution, or model and cost policy. Use it for independent Copilot PR review when the change crosses those boundaries or the maintainer requests it. Keep routine changes single-agent.
+Use [hic-plan-review](.agents/skills/hic-plan-review/SKILL.md) before implementing changes to authentication, authorization, tenant boundaries, migrations, agent execution, provider selection, or cost policy. Use it for independent Copilot PR review when the change crosses those boundaries or the maintainer requests it. Keep routine changes single-agent.
 
 Preserve explicit task approvals and keep model output untrusted. Use synthetic test data. Keep credentials and corporate material outside prompts, logs, and GitHub. Deployments, live migrations, destructive operations, and paid infrastructure changes require explicit authorization.
