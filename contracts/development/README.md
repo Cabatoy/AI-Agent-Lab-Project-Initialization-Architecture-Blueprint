@@ -28,8 +28,12 @@ an independent implementation is tested.
 
 `tools/portable-dev/coordination.py` is an offline SQLite-backed reference
 implementation for exclusive claims, lease renewal, expiry-based recovery,
-idempotent event recording, and terminal handover states. It is not a
-production service or a permission grant. Until a shared deployment is
+event recording, and terminal handover states. The same event id with the same
+canonical payload and issue is an idempotent no-op. The same event id with a
+different payload or issue raises `EventConflict` and does not change the
+stored event. That conflict is the offline equivalent of HTTP 409. Exception
+text and logs from this reference omit lease identifiers and fencing material.
+It is not a production service or a permission grant. Until a shared deployment is
 approved and verified, competing automated coordinators must not be enabled.
 An active claim is renewed only by the same agent and lease token. Tokens are
 never reused, including after expiry or reassignment. A released task may be

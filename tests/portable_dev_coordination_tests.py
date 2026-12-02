@@ -1,4 +1,8 @@
+import contextlib
+import hashlib
 import importlib.util
+import io
+import logging
 import sqlite3
 import sys
 import tempfile
@@ -259,7 +263,208 @@ class PortableDevelopmentCoordinationTests(unittest.TestCase):
             payload = {"type": "ci.completed", "head": "f3be058"}
             self.assertTrue(coordinator.record_event("event-1", payload, 243))
             self.assertFalse(coordinator.record_event("event-1", payload, 243))
+            reordered = {"head": "f3be058", "type": "ci.completed"}
+            self.assertFalse(coordinator.record_event("event-1", reordered, 243))
             coordinator.close()
+
+    def test_reused_event_id_with_a_different_payload_is_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "coordination.sqlite"
+            coordinator = MODULE.TaskCoordinator(path)
+            original = {"type": "ci.completed", "head": "f3be058"}
+            self.assertTrue(coordinator.record_event("event-1", original, 243))
+
+            with self.assertRaises(MODULE.EventConflict) as caught:
+                coordinator.record_event(
+                    "event-1",
+                    {"type": "ci.completed", "head": "9a4093c"},
+                    243,
+                )
+            self.assertEqual(caught.exception.status_code, 409)
+            self.assertEqual(
+                str(caught.exception),
+                "event id is already recorded with a different payload",
+            )
+            with self.assertRaises(MODULE.EventConflict):
+                coordinator.record_event("event-1", original, 242)
+            self.assertFalse(coordinator.record_event("event-1", original, 243))
+            coordinator.close()
+
+            connection = sqlite3.connect(path)
+            rows = connection.execute(
+                "SELECT issue_number, payload FROM development_events WHERE event_id = ?",
+                ("event-1",),
+            ).fetchall()
+            connection.close()
+            self.assertEqual(rows, [(243, '{"head": "f3be058", "type": "ci.completed"}')])
+
+    def test_competing_event_payloads_leave_a_single_unchanged_record(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "coordination.sqlite"
+            setup = MODULE.TaskCoordinator(path)
+            setup.close()
+            barrier = threading.Barrier(2)
+            outcomes = []
+            outcomes_lock = threading.Lock()
+
+            def attempt(head):
+                coordinator = MODULE.TaskCoordinator(path)
+                barrier.wait()
+                try:
+                    outcome = coordinator.record_event(
+                        "event-race",
+                        {"type": "ci.completed", "head": head},
+                        243,
+                    )
+                except MODULE.EventConflict as error:
+                    outcome = error
+                finally:
+                    coordinator.close()
+                with outcomes_lock:
+                    outcomes.append(outcome)
+
+            threads = [
+                threading.Thread(target=attempt, args=("aaaaaaa",)),
+                threading.Thread(target=attempt, args=("bbbbbbb",)),
+            ]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+
+            self.assertEqual(sum(outcome is True for outcome in outcomes), 1)
+            self.assertEqual(
+                sum(isinstance(outcome, MODULE.EventConflict) for outcome in outcomes),
+                1,
+            )
+            connection = sqlite3.connect(path)
+            count = connection.execute(
+                "SELECT COUNT(*) FROM development_events WHERE event_id = ?",
+                ("event-race",),
+            ).fetchone()[0]
+            connection.close()
+            self.assertEqual(count, 1)
+
+    def test_failures_omit_lease_identifiers_and_fencing_material(self):
+        lease = "f" * 43
+        other_lease = "a" * 43
+        recovery_lease = "b" * 43
+        fences = []
+        for token in (lease, other_lease, recovery_lease):
+            fences.append(token)
+            fences.append(hashlib.sha256(token.encode("utf-8")).hexdigest())
+        now = datetime(2026, 12, 1, 20, 0, tzinfo=UTC)
+        expired_at = datetime(2026, 12, 1, 20, 0, 30, tzinfo=UTC)
+        with tempfile.TemporaryDirectory() as directory:
+            coordinator = MODULE.TaskCoordinator(Path(directory) / "coordination.sqlite")
+            coordinator.claim(243, "agent-a", lease, 30, now=now)
+
+            failures = [
+                lambda: coordinator.claim(243, "agent-b", other_lease, 30, now=now),
+                lambda: coordinator.heartbeat(243, other_lease, 30, now=now),
+                lambda: coordinator.release(243, other_lease, now=now),
+                lambda: coordinator.heartbeat(243, lease, 0, now=now),
+                lambda: coordinator.heartbeat(243, lease, 30, now=expired_at),
+                lambda: coordinator.release(243, lease, "completed", now=expired_at),
+                lambda: coordinator.claim(244, "agent-b", lease, 30, now=expired_at),
+            ]
+            coordinator.claim(242, "agent-a", other_lease, 30, now=now)
+            coordinator.release(242, other_lease, "blocked", now=now)
+            coordinator.reopen_blocked(
+                242,
+                "agent-b",
+                recovery_lease,
+                30,
+                "recovery-1",
+                "issue-comment-9",
+                now=now,
+            )
+
+            def conflicting_event():
+                coordinator.record_event(
+                    "event-secret",
+                    {"type": "ci.completed", "note": lease},
+                    243,
+                )
+                coordinator.record_event(
+                    "event-secret",
+                    {"type": "ci.completed", "note": other_lease},
+                    243,
+                )
+
+            failures.extend(
+                [
+                    lambda: coordinator.reopen_blocked(
+                        242,
+                        "agent-c",
+                        other_lease,
+                        30,
+                        "recovery-1",
+                        "issue-comment-9",
+                        now=now,
+                    ),
+                    conflicting_event,
+                ]
+            )
+            for failure in failures:
+                self._assert_failure_omits_fencing_material(failure, fences)
+
+            source = MODULE_PATH.read_text(encoding="utf-8")
+            for line_number, line in enumerate(source.splitlines(), start=1):
+                stripped = line.strip()
+                publishes = (
+                    stripped.startswith("raise ")
+                    or "logging." in stripped
+                    or "logger." in stripped
+                    or stripped.startswith("print(")
+                    or "stderr" in stripped
+                    or "stdout" in stripped
+                )
+                if not publishes:
+                    continue
+                interpolated = any(
+                    marker in stripped for marker in ("f\"", "f'", ".format(", "%", "+")
+                )
+                if interpolated and any(
+                    name in stripped for name in ("lease_id", "lease_hash", "fence")
+                ):
+                    self.fail(f"line {line_number} publishes fencing material")
+            coordinator.close()
+
+    def _assert_failure_omits_fencing_material(self, func, secrets):
+        log_stream = io.StringIO()
+        handler = logging.StreamHandler(log_stream)
+        handler.setLevel(logging.DEBUG)
+        logger = logging.getLogger()
+        previous_level = logger.level
+        logger.setLevel(logging.DEBUG)
+        logger.addHandler(handler)
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                with self.assertRaises(Exception) as caught:
+                    func()
+        finally:
+            logger.removeHandler(handler)
+            logger.setLevel(previous_level)
+        rendered = "\n".join(
+            [
+                str(caught.exception),
+                repr(caught.exception),
+                stdout.getvalue(),
+                stderr.getvalue(),
+                log_stream.getvalue(),
+            ]
+        )
+        current = caught.exception
+        seen = set()
+        while current is not None and id(current) not in seen:
+            seen.add(id(current))
+            rendered += "\n" + " ".join(str(arg) for arg in current.args)
+            current = current.__cause__ or current.__context__
+        for secret in secrets:
+            self.assertNotIn(secret, rendered)
 
     def test_claim_survives_process_restart(self):
         with tempfile.TemporaryDirectory() as directory:

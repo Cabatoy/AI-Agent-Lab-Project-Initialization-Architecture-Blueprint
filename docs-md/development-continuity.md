@@ -71,3 +71,25 @@ calling `reopen_blocked()`.
 This baseline does not implement the scheduler, durable task leases, provider
 adapters, or full cold-start acceptance test. Track remaining work in #243;
 use small reviewed PRs.
+
+## Devir teslim — SQLite koordinasyon referansı, 2026-12-02
+
+Bu not yalnızca `tools/portable-dev/coordination.py` içindir. Paylaşılan HTTPS
+servisi, #249 ve ürün çalışma zamanı bu değişiklikle yazılmadı. Scheduler
+açılmadı. Üretim veritabanı, canlı migration, Developer Relay, #229 ve
+RunWithHIC kapsam dışıdır.
+
+- Aynı `event_id`, aynı kanonik payload ve aynı issue yeniden gelirse
+  `record_event` `False` döner ve satırı değiştirmez.
+- Aynı `event_id` farklı payload veya farklı issue ile gelirse `EventConflict`
+  yükselir. `status_code` 409'dur. Mesaj sabittir: `event id is already
+  recorded with a different payload`. Gövde, lease kimliği ve fencing özeti
+  mesaja girmez. Saklanan satır değişmez.
+- Claim, heartbeat, release ve recovery hataları lease kimliğini veya onun
+  SHA-256 özetini istisna metnine, standart çıktıya, standart hataya veya
+  loga yazmaz. Referans, lease değerini yerel SQLite satırında tutmaya devam
+  eder; bu satır bir log değildir. Özet saklama HTTPS servisinin işidir.
+
+Yerel doğrulama, üretim veya paylaşılan bir veritabanına bağlanmadan alındı:
+`python3 -m unittest tests/portability_contract_tests.py tests/portable_dev_coordination_tests.py`
+20 test, `OK`. Ayrıntı PR #247 açıklamasındadır. #248 dalına bu nottan yazılmadı.
