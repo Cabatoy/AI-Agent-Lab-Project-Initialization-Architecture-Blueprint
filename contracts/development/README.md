@@ -37,6 +37,11 @@ claimed again with a fresh token. Completed tasks are terminal. Ordinary claims
 reject blocked tasks. An explicit `reopen_blocked()` call records recovery
 evidence and acquires a fresh lease in one transaction.
 
-The recovery evidence reference is for audit. A future adapter must verify
-operator authorization and validate a redacted evidence reference before
-calling `reopen_blocked()`.
+The recovery evidence reference on the SQLite reference is for audit only.
+That reference does not authenticate an operator. The shared HTTPS service
+in `tools/portable-dev/shared/` is the adapter that must be used when a
+blocked task is recovered: the caller presents a mutual-TLS principal with
+`recoverBlocked: true` for that issue, and the service validates a redacted
+evidence reference before it records the recovery and issues a fresh lease.
+Ordinary issue access is not recovery authority. This does not approve a
+shared deployment or change `durable_shared_claim_store: unverified`.

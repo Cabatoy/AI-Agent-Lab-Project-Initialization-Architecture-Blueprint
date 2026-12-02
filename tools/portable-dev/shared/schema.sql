@@ -19,3 +19,12 @@ CREATE TABLE coordination_events (
     request_hash text NOT NULL,
     response jsonb NOT NULL
 );
+
+CREATE TABLE coordination_recoveries (
+    recovery_id text PRIMARY KEY,
+    issue_number bigint NOT NULL CHECK (issue_number > 0),
+    agent_id text NOT NULL,
+    lease_hash text NOT NULL,
+    evidence_reference text NOT NULL,
+    recorded_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);

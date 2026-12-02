@@ -1,34 +1,41 @@
 # Paylaşılan geliştirme koordinasyonu
 
-Bu ayrı servis, model sağlayıcısı seçmez ve ajan çalıştırmaz. Ürün çalışma
+Bu ayrı servis model sağlayıcısı seçmez ve ajan çalıştırmaz. Ürün çalışma
 zamanını, mevcut onay kapılarını veya scheduler politikasını değiştirmez.
-Uygulama yalnızca incelemeye yönelik bir prototiptir; üretim dağıtımı,
-operasyonel güvenlik ve bağımsız PostgreSQL entegrasyonu henüz doğrulanmamıştır.
-Blocked görevlerin yetkili operatör tarafından yeniden açılması henüz
-uygulanmamıştır; bu görevler fail-closed kalır.
-Bilinen hata: `GET` yanıtındaki `active`, `released`, `blocked` veya
-`completed` durumda lease süresi henüz dolmadıysa yanlışlıkla `true` olabilir.
-Bu hata giderilip gerçek veritabanı üzerinde doğrulanmadan servis kullanılmamalıdır.
+Servis izole bir prototiptir. Üretim dağıtımı, canlı migration ve paylaşılan
+koordinatörün etkinleştirilmesi bu değişiklikle onaylanmaz.
+`contracts/development/automation-policy.v1.yaml` içindeki
+`durable_shared_claim_store: unverified` bayrağı durur.
 
 ## Güvenlik sınırı
 
-- HTTPS karşılıklı TLS gerektirir. Sunucu CA tarafından doğrulanan sertifikanın
+- HTTPS karşılıklı TLS gerektirir. Sunucu, CA tarafından doğrulanan sertifikanın
   SHA-256 DER fingerprint değerini dışarıdan sağlanan principal dosyasıyla
   eşleştirir. Her principal yalnızca belirtilen issue numaralarına erişir;
-  sağlayıcı adı yetki vermez. Değişen principal/sertifika yapılandırması için
-  servis yeniden başlatılmalıdır.
+  sağlayıcı adı yetki vermez. Değişen principal veya sertifika yapılandırması
+  için servis yeniden başlatılmalıdır.
+- `recoverBlocked` alanı yoksa veya `false` ise principal blocked görev
+  açamaz. Yalnızca aynı issue kapsamına sahip ve `recoverBlocked: true` olan
+  bir principal `POST /v1/tasks/{issue}/recover` çağırabilir. Bu, sıradan claim
+  yetkisinden ayrı bir operatör onayıdır. SQLite referansındaki
+  `reopen_blocked()` operatörü doğrulamaz; blocked görev bu HTTPS servisi
+  dışında açılmamalıdır.
 - Principal dosyası, sertifikalar, anahtarlar ve veritabanı bağlantısı Git
-  dışında yönetilir. PostgreSQL bağlantısında TCP host, `sslmode=verify-full`
-  ve `sslrootcert` zorunludur. DB kullanıcısına yalnızca ilgili tablolarda
-  gerekli yetkiler verilmelidir. Servis şema oluşturmaz veya migration çalıştırmaz.
-- Handover içeriği bu sınırdaki yetkili ajanlarca okunabilir. Yalnızca
-  redakte edilmiş, sır içermeyen bilgi ve kanıt referansları gönderin; sunucu
-  sırları otomatik tespit etmez. Ağ sınırlandırması, kaynak limitleri, sertifika
-  yaşam döngüsü ve bağımsız güvenlik incelemesi dağıtım öncesi gereklidir.
+  dışında yönetilir. PostgreSQL bağlantısında tek TCP host,
+  `sslmode=verify-full` ve `sslrootcert` zorunludur. Servis şema oluşturmaz
+  veya migration çalıştırmaz. `schema.sql` yalnızca `hic_coord_test_` önekli,
+  bu iş için açılmış ve iş bitince silinen bir veritabanına uygulanır.
 - Lease değeri istemci tarafından `CoordinationAdapter.new_lease()` ile
-  üretilmeli ve dış sır depolama sınırında korunmalıdır. Sunucu yalnızca
-  SHA-256 özetini saklar; süresi dolan veya serbest bırakılan değer tekrar
-  kullanılamaz. İşlem başına süre 1–3600 saniyedir.
+  üretilir. Sunucu yalnızca SHA-256 özetini saklar; bu özet fencing token
+  olarak karşılaştırılır ve istemciye geri verilmez. Hata gövdesi, istemci
+  istisnasının metni ve servis logu lease değerini veya bu özeti içermez.
+  Beklenmeyen bir hata istemciye `coordination request failed` olarak döner;
+  veritabanı hatasının metni aktarılmaz.
+- Handover metni ve `evidenceReference` aynı istekteki lease değerini veya
+  fencing özetini taşıyamaz. Evidence referansı 8–256 karakterdir, yalnızca
+  `A-Za-z0-9._:/-` içerir ve secret, password, token, bearer, credential veya
+  api key parçası barındıramaz. Sunucu serbest metindeki bütün sırları tespit
+  etmez; gönderilen handover ve kanıt referansı redakte edilmiş olmalıdır.
 
 Principal dosyası örneği (fingerprint yer tutucudur):
 
@@ -37,6 +44,11 @@ Principal dosyası örneği (fingerprint yer tutucudur):
   "<64-lowercase-hex-certificate-fingerprint>": {
     "agentId": "agent-a",
     "issues": [243]
+  },
+  "<operator-certificate-fingerprint>": {
+    "agentId": "operator-1",
+    "issues": [243],
+    "recoverBlocked": true
   }
 }
 ```
@@ -45,32 +57,101 @@ Principal dosyası örneği (fingerprint yer tutucudur):
 `HIC_COORDINATION_KEY`, `HIC_COORDINATION_CLIENT_CA` dosya yollarını;
 `HIC_COORDINATION_DATABASE` TLS doğrulamalı libpq bağlantısını belirtir.
 İsteğe bağlı `HIC_COORDINATION_HOST` ve `HIC_COORDINATION_PORT` varsayılan
-olarak `127.0.0.1:8443` değerindedir. Container dışından erişim için ağ
-politikasına uygun bind adresi ayrıca ayarlanmalıdır. `Containerfile`, OCI
-uyumlu bir container oluşturmak içindir; altyapı kurmaz veya başlatmaz.
-`schema.sql` yalnızca açıkça yetkilendirilmiş, ayrılmış test veritabanına
-uygulanmalıdır.
+olarak `127.0.0.1:8443` değerindedir. `Containerfile` OCI imajını üretir;
+altyapı kurmaz. `disposable_postgres.sh` yalnızca kendi
+`hic-shared-coord-pg` konteynerini ve `hic_coord_test_ci` veritabanını
+oluşturur, sonra siler.
 
 ## Protokol
 
-`GET /v1/tasks/{issue}` mevcut durumu ve son handover'ı döndürür.
-`POST /v1/tasks/{issue}/claim` ve `/heartbeat`, `leaseId` ve `leaseSeconds`
-alanlarını kabul eder. Claim, aktif lease sahibi tarafından aynı değerle
-tekrarlanabilir; başka sahip veya eski lease `409` alır.
-`POST /v1/tasks/{issue}/handover`, `leaseId`, `eventId`, `state` ve
-`handover` alanlarını kabul eder; `state` yalnızca `released`, `blocked` veya
-`completed` olabilir. `handover` nesnesi `sourceAgentId`,
-`targetRequirements`, `incompleteWork`, `blockers`, `lastVerifiedHead`
-alanlarını içerir. Aynı event ve içerik idempotenttir; farklı içerikle event
-tekrarı reddedilir. `released` görev yeni lease ile alınabilir; `blocked` ve
-`completed` sıradan claim ile açılamaz.
+`GET /v1/tasks/{issue}` durumu ve son handover belgesini döndürür. `active`
+yalnızca state `claimed` ve lease süresi dolmamışsa `true` olur. `released`,
+`blocked` ve `completed` hiçbiri aktif sayılmaz; süresi dolmuş claim de aktif
+değildir.
+`POST /v1/tasks/{issue}/claim` ve `/heartbeat`, `leaseId` ile `leaseSeconds`
+(1–3600) alır. Aktif sahibi aynı lease ile claim'i yenileyebilir. Başka sahip,
+süresi dolmuş lease veya daha önce kullanılmış bir lease `409` alır.
+`POST /v1/tasks/{issue}/handover` `released`, `blocked` veya `completed`
+yazabilir. Aynı `eventId` ve aynı istek özeti idempotenttir. Aynı `eventId`
+farklı gövdeyle gelirse `409` döner ve kayıt değişmez; sessiz tekrar yoktur.
+`released` görev yeni bir lease ile alınabilir. `blocked` ve `completed`
+sıradan claim ile açılmaz.
+`POST /v1/tasks/{issue}/recover` yalnız yetkili principal ile, blocked görevde,
+yeni bir lease, `recoveryId` ve redakte `evidenceReference` ile çalışır.
+Aynı kimlik ve aynı kanıt referansı, yeni lease hâlâ aktifken lease süresini
+uzatmadan tekrarlanabilir. Completed görev terminaldir. Recovery yanıtı lease
+değerini içermez.
 
 ## Doğrulama
 
-`python -m unittest tests.shared_coordination_tests` sertifika, kimlik, scope ve
-istemci HTTPS sınırlarını sahte store ile sınar; PostgreSQL doğrulaması
-değildir. `tests.shared_coordination_integration_tests` yalnızca açık
-`HIC_COORDINATION_TEST_DSN` ile çalışan, `hic_coord_test_` önekli ayrılmış
-veritabanında geçici bir şema oluşturur ve kaldırır. Python adapter ve bağımsız
-curl istemcisiyle gerçek PostgreSQL üzerinde handover'ı sınar. Bu test
-veritabanı sağlanmadıkça atlanır; atlama başarı kanıtı değildir.
+`python3 -m unittest tests.shared_coordination_tests` sertifika, kapsam,
+recovery yetkisi ve hata metnini sahte store ile sınar. PostgreSQL kanıtı
+değildir.
+`tests.shared_coordination_integration_tests` yalnızca `hic_coord_test_`
+önekli, `sslmode=verify-full` bağlantıda geçici şema açar. `HIC_COORDINATION_TEST_REQUIRED=1`
+iken DSN yoksa test atlanmaz, hata verir. Atlanan test başarı sayılmaz.
+`bash tools/portable-dev/shared/disposable_postgres.sh start|test|image|stop`
+ayrılmış PostgreSQL 16 konteynerini kurar, entegrasyon testini çalıştırır,
+OCI imajını build edip bir claim dener ve konteyneri siler.
+
+## Devir teslim — 2026-12-02
+
+Bu not PR #248 (`p0/shared-coordination-service`) içindir. Yığın
+#244 → #245 → #246 → #247 → #248 olarak kalır. #249'un dalına ve #247'nin
+dalına bu değişiklik yazılmadı.
+
+Yerel kanıt, üretim veya paylaşılan bir veritabanına bağlanmadan alındı:
+
+- `python3 -m unittest tests.shared_coordination_tests tests.portability_contract_tests tests.portable_dev_coordination_tests`:
+  38 test, 1.568 saniye, `OK`. `expectedFailure` yoktur.
+- İlk PostgreSQL kanıtı, bu VM'de `initdb` ile açılan PostgreSQL 16.15
+  kümesidir. Adres `127.0.0.1:54329`, veritabanı `hic_coord_test_local`,
+  rol `hic_coord_runner` (superuser değil), `sslmode=verify-full`.
+  `python3 -m unittest -v tests.shared_coordination_integration_tests`:
+  6 test, 4.428 saniye, `OK`. Atlanan test yoktur.
+- Aynı test, `postgres:16-alpine` (sunucu 16.16) konteynerinde
+  `127.0.0.1:54331` ve `hic_coord_test_ci` ile tekrarlandı:
+  6 test, 4.346 saniye, `OK`. Kapsam: atomik claim, lease bitiminde ikinci
+  istemcinin devralması, eski sahibin reddi, fencing özetinin saklanması,
+  terminal görevde `active=false`, farklı event gövdesinin `409` alması,
+  yetkisiz recovery'nin `403` alması ve yetkili recovery.
+- `bash tools/portable-dev/shared/disposable_postgres.sh image` imajı
+  `hic-coord:ci` olarak build etti. Konteyner `GET /v1/tasks/243` için 404
+  döndü, ardından bir claim kabul etti ve aktif claim'i okudu. Logda parola
+  veya lease değeri yoktu.
+
+#247'deki bilinen `record_event` davranışı bu servisin kodunda yoktur.
+`coordination.py` aynı event id'yi farklı payload ile sessiz tekrar sayar ve
+hata metnine lease kimliği yazabilir. HTTPS servisi request özetini karşılaştırır,
+farklı gövdede `409` verir ve lease değerini hata metnine koymaz. Düzeltme
+#247 dalında ayrı bir takip olarak kalır.
+
+#249 (`cursor/cold-start-handover-mock-2061`, `b7a5fb2`) yeniden yazılmamalı
+ve bu dala kopyalanmamalıdır. Dosyaları çakışmaz: `cold_start_mock.py`,
+`COLD_START.md`, `tests/portable_dev_cold_start_tests.py` ve
+`.github/workflows/hic-cold-start-mock.yml`. Önerilen sıra: #248 incelendikten
+sonra #249 dalını `p0/shared-coordination-service` üzerine rebase edip PR
+tabanını bu dal yapmak. Workflow şu an yalnız `main` için tetiklenir; rebase
+sırasında yığın tabanını da kapsamalı ve `COLD_START.md` içindeki " #248
+bitmedi" cümleleri güncellenmelidir.
+
+Mock fixture'ları bu API'ye şöyle oturur:
+
+- `unassigned-readonly`: yazma yetkisi yok. Claim veya recover çağrılmaz.
+- `draft-pr-without-permission`: ikinci bir PR açılmaz. API'de aktif lease
+  varken ikinci claim `409` döner; released veya süresi dolmuş görevde yeni
+  lease ile claim serbesttir. PR açma kararı mock'ta kalır.
+- `draft-pr-with-permission`: mevcut işe dönülür. Bu, `GET` sonrası aynı
+  sahipse heartbeat, değilse yeni lease ile claim demektir. İkinci PR açılmaz.
+- `lost-write-reread`: kayıp yanıtta aynı `eventId` tekrarlanır. Farklı gövde
+  ikinci bir handover yazmaz.
+- `stale-handover-head`: servis `lastVerifiedHead` saklar, canlı PR başıyla
+  karşılaştırmaz. Eski doğrulamayı atma kararı mock'tadır.
+- `unconfirmed-branch-rules`: dal kuralı bilinmiyorsa mock, claim, heartbeat,
+  handover ve recover çağrısından önce durur. Serviste bu alan yoktur.
+
+Sıradaki P0 işi, #247 dalında `record_event` tekrarını ve lease kimliğinin
+hata metninden çıkarılmasını düzeltmektir. Ondan sonra yığın rebase edilir ve
+#249 bu dalın üzerine oturtulur. Canlı GitHub üzerinde taze bir okuma provası
+ve sahibin portability onayı bundan sonradır. #229 ve RunWithHIC bu kapsama
+girmedi. Üretim veritabanı ve Developer Relay kullanılmadı.

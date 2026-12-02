@@ -1,0 +1,51 @@
+name: HIC Shared Coordination
+
+on:
+  pull_request:
+    paths:
+      - 'tools/portable-dev/shared/**'
+      - 'tools/portable-dev/coordination.py'
+      - 'tests/shared_coordination_tests.py'
+      - 'tests/shared_coordination_integration_tests.py'
+      - 'tests/portability_contract_tests.py'
+      - 'tests/portable_dev_coordination_tests.py'
+      - 'docs-md/development-continuity.md'
+      - 'contracts/development/**'
+      - '.github/workflows/hic-shared-coordination.yml'
+      - '.github/workflows/hic-portability-contracts.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the coordination client dependency
+        run: python3 -m pip install -r tools/portable-dev/shared/requirements.txt
+      - name: Run offline coordination and contract tests
+        run: |
+          python3 -m unittest -v \
+            tests/portability_contract_tests.py \
+            tests/portable_dev_coordination_tests.py \
+            tests/shared_coordination_tests.py
+
+  disposable-postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the coordination client dependency
+        run: python3 -m pip install -r tools/portable-dev/shared/requirements.txt
+      - name: Start disposable PostgreSQL 16
+        run: bash tools/portable-dev/shared/disposable_postgres.sh start
+      - name: Run PostgreSQL integration tests
+        run: bash tools/portable-dev/shared/disposable_postgres.sh test
+      - name: Build and run the OCI coordination image
+        run: bash tools/portable-dev/shared/disposable_postgres.sh image
+      - name: Remove the disposable database
+        if: always()
+        run: bash tools/portable-dev/shared/disposable_postgres.sh stop

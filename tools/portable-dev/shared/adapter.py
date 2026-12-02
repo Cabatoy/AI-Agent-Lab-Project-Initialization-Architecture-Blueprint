@@ -9,9 +9,10 @@ import urllib.request
 
 
 class CoordinationError(Exception):
-    def __init__(self, status, message):
+    def __init__(self, status, message, body=None):
         super().__init__(message)
         self.status = status
+        self.body = body
 
 
 class CoordinationAdapter:
@@ -35,7 +36,7 @@ class CoordinationAdapter:
     def request(self, method, issue_number, operation="", payload=None):
         if not isinstance(issue_number, int) or isinstance(issue_number, bool) or issue_number < 1:
             raise ValueError("issue_number must be a positive integer")
-        if operation not in ("", "claim", "heartbeat", "handover"):
+        if operation not in ("", "claim", "heartbeat", "handover", "recover"):
             raise ValueError("unsupported operation")
         path = f"/v1/tasks/{issue_number}" + (f"/{operation}" if operation else "")
         data = None if payload is None else json.dumps(payload).encode()
@@ -47,8 +48,16 @@ class CoordinationAdapter:
             with self.opener.open(request, timeout=10) as response:
                 return json.load(response)
         except urllib.error.HTTPError as error:
+            raw = error.read().decode("utf-8", "replace")
             error.close()
-            raise CoordinationError(error.code, "coordination request rejected") from error
+            body = None
+            try:
+                parsed = json.loads(raw)
+            except ValueError:
+                parsed = None
+            if isinstance(parsed, dict):
+                body = parsed
+            raise CoordinationError(error.code, "coordination request rejected", body) from error
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):

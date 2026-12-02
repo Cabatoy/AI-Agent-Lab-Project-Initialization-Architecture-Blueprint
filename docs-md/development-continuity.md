@@ -45,18 +45,27 @@ The durable coordination reference implementation is now in
 `tools/portable-dev/coordination.py`, with restart, expiry, competing-claim,
 heartbeat, release, and duplicate-event tests in
 `tests/portable_dev_coordination_tests.py`. It is offline reference code, not
-a deployed scheduler or production coordination service. The next slice must
-define a supported adapter boundary and cold-start handover scenario. No
-particular vendor is required. A provider lacking a needed API or agent
-runtime may require a separate supported adapter or may be ineligible.
+a deployed scheduler or production coordination service. No particular vendor
+is required. A provider lacking a needed API or agent runtime may require a
+separate supported adapter or may be ineligible.
 Claims require the matching agent and lease token to renew; expired or
 reassigned tokens cannot be reused. `released` tasks can be reclaimed with a
 new token. Completed tasks are terminal. Blocked tasks require explicit recovery
 with a fresh token and a recorded evidence reference.
 
-The recovery evidence reference is for audit. A future adapter must verify
-operator authorization and validate a redacted evidence reference before
-calling `reopen_blocked()`.
+The SQLite reference does not decide who may recover a task. Its
+`evidence_reference` is only an audit string, and a repeated event id with a
+different payload is still a known follow-up on that reference. The shared
+HTTPS service in `tools/portable-dev/shared/` is the authorization boundary:
+mutual TLS identifies the principal, issue scope limits the task, and
+`recoverBlocked: true` is required before `POST /v1/tasks/{issue}/recover`.
+That call checks a redacted evidence reference, stores only the lease hash,
+and refuses to put the lease identifier or fencing token in a client response.
+It is an isolated prototype, not an approved production coordinator. The
+policy flag `durable_shared_claim_store: unverified` stays in force until the
+owner approves a shared deployment. Cold-start write decisions remain a
+separate mock; do not treat this service as permission to create branches,
+pull requests, or assignments.
 
 ## Portability acceptance gate
 
