@@ -115,7 +115,7 @@ public static class JobProviderCatalog
 
     public static string NormalizeError(string? errorCode) => errorCode switch
     {
-        "provider-not-selectable" or "provider-key-rejected" or "provider-rate-limited"
+        "provider-required" or "provider-not-selectable" or "provider-key-rejected" or "provider-rate-limited"
             or "provider-empty-output" or "provider-request-failed" => errorCode,
         _ => "provider-request-failed"
     };

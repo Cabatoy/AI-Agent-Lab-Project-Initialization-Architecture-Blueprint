@@ -27,6 +27,7 @@ Bu kayıt yalnızca brief'te açıkça kesinleşmiş kararları içerir. “Öne
 | Local container runtime | Local prototip için Podman Desktop/Podman Compose kullanılacak; bu tercih cloud production runtime kararı değildir |
 | Local lifecycle | `new-build` veriyi korur; `rebuild-all` ve `delete-all` volume verisini siler ve açık onay gerektirir |
 | Çalışma aşaması | Mimari belgelendirme sürerken local Podman prototipi build edilip doğrulanıyor. Cloud provisioning henüz yapılmıyor |
+| İlk demo sağlayıcısı | 2 Aralık 2026, Çağatay: Groq, Gemini API ve OpenRouter `:free` birlikte seçilebilir. Varsayılan sağlayıcı yoktur. Kullanıcı açıkça seçmeden iş başlamaz. `disabled` bir seçimin yerine geçmez. Ayrıntı: [adr-002](decisions/adr-002-free-hosted-provider-selection.md) |
 
 ## Öneriler (onay bekliyor)
 

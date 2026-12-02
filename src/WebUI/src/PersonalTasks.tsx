@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError, type PersonalJobRun, type PersonalProvider, type PersonalTask } from './api';
 
-const providersFor = (providers: PersonalProvider[]) => providers.filter(provider => provider.selectable);
+const listedProviders = (providers: PersonalProvider[]) =>
+  providers.filter(provider => provider.availability !== 'offline-verification');
 
 export function PersonalTasks({ onSessionEnded }: { onSessionEnded: () => void }) {
   const [tasks, setTasks] = useState<PersonalTask[] | null>(null);
   const [detail, setDetail] = useState<PersonalTask | null>(null);
   const [providers, setProviders] = useState<PersonalProvider[] | null>(null);
   const [runs, setRuns] = useState<PersonalJobRun[]>([]);
-  const [providerId, setProviderId] = useState('groq');
+  const [providerId, setProviderId] = useState('');
   const [apiKey, setApiKey] = useState('');
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
@@ -58,20 +59,29 @@ export function PersonalTasks({ onSessionEnded }: { onSessionEnded: () => void }
     setDetail(null);
     setProviders(null);
     setRuns([]);
+    setProviderId('');
     setApiKey('');
     setError(null);
     try {
-      const [task, providerList, jobRuns] = await Promise.all([
-        api.personalTaskDetail(id), api.personalProviders(), api.personalJobRuns(id),
-      ]);
+      const task = await api.personalTaskDetail(id);
       if (!alive.current || sequence !== detailSequence.current) return;
       setDetail(task);
-      setProviders(providerList);
-      setRuns(jobRuns);
-      const first = providersFor(providerList).find(provider => provider.id === 'groq') ?? providersFor(providerList)[0];
-      if (first) setProviderId(first.id);
     } catch (reason) {
       if (alive.current && sequence === detailSequence.current) handleError(reason);
+      return;
+    }
+    try {
+      const providerList = await api.personalProviders();
+      if (alive.current && sequence === detailSequence.current) setProviders(providerList);
+    } catch (reason) {
+      if (alive.current && sequence === detailSequence.current) handleError(reason);
+    }
+    try {
+      const jobRuns = await api.personalJobRuns(id);
+      if (alive.current && sequence === detailSequence.current) setRuns(jobRuns);
+    } catch (reason) {
+      if (reason instanceof ApiError && reason.status === 401 && alive.current && sequence === detailSequence.current)
+        handleError(reason);
     }
   };
 
@@ -100,7 +110,11 @@ export function PersonalTasks({ onSessionEnded }: { onSessionEnded: () => void }
   const selected = providers?.find(provider => provider.id === providerId) ?? null;
   const run = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!detail || !selected?.selectable || running) return;
+    if (!detail || running) return;
+    if (!selected || selected.availability !== 'hosted-free' || !selected.selectable) {
+      setError('Choose a provider before running this job.');
+      return;
+    }
     const key = apiKey;
     setApiKey('');
     setRunning(true);
@@ -140,7 +154,8 @@ export function PersonalTasks({ onSessionEnded }: { onSessionEnded: () => void }
       {providers && <form className="auth-form" onSubmit={run}>
         <label htmlFor="personal-provider">Provider</label>
         <select id="personal-provider" value={providerId} onChange={event => { setProviderId(event.target.value); setApiKey(''); }}>
-          {providers.map(provider => <option key={provider.id} value={provider.id} disabled={!provider.selectable}>
+          <option value="">Choose a provider</option>
+          {listedProviders(providers).map(provider => <option key={provider.id} value={provider.id} disabled={!provider.selectable}>
             {provider.displayName}{provider.selectable ? '' : ' — phase 2'}
           </option>)}
         </select>
@@ -150,7 +165,7 @@ export function PersonalTasks({ onSessionEnded }: { onSessionEnded: () => void }
           <input id="personal-provider-key" type="password" autoComplete="off" value={apiKey}
             onChange={event => setApiKey(event.target.value)} />
         </>}
-        <button className="primary" type="submit" disabled={running || !selected?.selectable}>
+        <button className="primary" type="submit" disabled={running || selected?.availability !== 'hosted-free' || !selected.selectable}>
           {running ? 'Running…' : 'Run with selected provider'}
         </button>
       </form>}

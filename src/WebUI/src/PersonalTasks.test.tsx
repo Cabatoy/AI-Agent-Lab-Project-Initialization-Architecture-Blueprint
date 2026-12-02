@@ -97,10 +97,12 @@ it('blocks repeat creation after an uncertain result until the list is refreshed
   await waitFor(() => expect(screen.getByRole('button', { name: 'Create personal draft' })).toBeEnabled());
 });
 
-it('runs a selected hosted provider and keeps phase 2 providers disabled', async () => {
+it('runs only after an explicit hosted choice and keeps phase 2 providers disabled', async () => {
   const providers = [
     { id: 'groq', displayName: 'Groq', availability: 'hosted-free', selectable: true, requiresKey: true, defaultModel: 'openai/gpt-oss-20b', endpointHost: 'api.groq.com', limitNote: 'Free hosted quota is on the provider account page.' },
-    { id: 'offline-mock', displayName: 'Offline verification', availability: 'offline-verification', selectable: true, requiresKey: false, defaultModel: null, endpointHost: null, limitNote: 'Deterministic test result.' },
+    { id: 'gemini', displayName: 'Google Gemini API', availability: 'hosted-free', selectable: true, requiresKey: true, defaultModel: 'gemini-3.5-flash-lite', endpointHost: 'generativelanguage.googleapis.com', limitNote: 'Free tier.' },
+    { id: 'openrouter', displayName: 'OpenRouter free router', availability: 'hosted-free', selectable: true, requiresKey: true, defaultModel: 'openrouter/free', endpointHost: 'openrouter.ai', limitNote: 'Free route.' },
+    { id: 'offline-mock', displayName: 'Offline verification', availability: 'offline-verification', selectable: true, requiresKey: false, defaultModel: null, endpointHost: null, limitNote: 'Tests only.' },
     { id: 'local-ollama', displayName: 'Ollama (local)', availability: 'reserved-local', selectable: false, requiresKey: false, defaultModel: null, endpointHost: null, limitNote: 'Phase 2.' },
   ];
   const run = {
@@ -126,7 +128,14 @@ it('runs a selected hosted provider and keeps phase 2 providers disabled', async
   }));
   render(<App />);
   fireEvent.click(await screen.findByRole('button', { name: 'Private draft' }));
-  expect(await screen.findByRole('option', { name: 'Ollama (local) — phase 2' })).toBeDisabled();
+  const provider = await screen.findByLabelText('Provider');
+  expect(provider).toHaveValue('');
+  for (const name of ['Groq', 'Google Gemini API', 'OpenRouter free router'])
+    expect(screen.getByRole('option', { name })).toBeEnabled();
+  expect(screen.getByRole('option', { name: 'Ollama (local) — phase 2' })).toBeDisabled();
+  expect(screen.queryByRole('option', { name: 'Offline verification' })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Run with selected provider' })).toBeDisabled();
+  fireEvent.change(provider, { target: { value: 'groq' } });
   fireEvent.change(screen.getByLabelText('Provider key'), { target: { value: 'synthetic-provider-key' } });
   fireEvent.click(screen.getByRole('button', { name: 'Run with selected provider' }));
   expect(await screen.findByText('hosted-result-ok')).toBeInTheDocument();

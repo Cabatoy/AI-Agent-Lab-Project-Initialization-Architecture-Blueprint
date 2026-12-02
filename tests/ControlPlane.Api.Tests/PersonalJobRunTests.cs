@@ -22,6 +22,12 @@ public class PersonalJobRunTests
     {
         var selectable = JobProviderCatalog.All.Where(option => option.Selectable).Select(option => option.Id).ToArray();
         Assert.Equal(["groq", "gemini", "openrouter", "offline-mock"], selectable);
+        Assert.Equal(["groq", "gemini", "openrouter"], JobProviderCatalog.All
+            .Where(option => option.Availability == JobProviderAvailability.HostedFree)
+            .Select(option => option.Id));
+        Assert.All(new[] { "groq", "gemini", "openrouter" }, id =>
+            Assert.True(JobProviderCatalog.TryGetSelectable(id, out _)));
+        Assert.DoesNotContain(JobProviderCatalog.All, option => option.Id == "disabled");
         Assert.All(JobProviderCatalog.All.Where(option => option.Availability == JobProviderAvailability.ReservedLocal),
             option => Assert.False(option.Selectable));
         Assert.DoesNotContain("api_key", PersonalJobSchema.MigrationSql, StringComparison.OrdinalIgnoreCase);
@@ -128,6 +134,13 @@ public class PersonalJobRunTests
         Assert.Equal(completed.Output, stored.Output);
         await Assert.ThrowsAsync<JobRequestRejectedException>(() =>
             runner.ExecuteAsync(store, Guid.NewGuid(), task, "local-ollama", null, CancellationToken.None));
+        foreach (var missing in new string?[] { null, "", " ", "disabled", "DISABLED" })
+        {
+            var rejected = await Assert.ThrowsAsync<JobRequestRejectedException>(() =>
+                runner.ExecuteAsync(store, Guid.NewGuid(), task, missing, null, CancellationToken.None));
+            Assert.Equal("provider-required", rejected.ErrorCode);
+        }
+        Assert.Single(store.Runs);
         await Assert.ThrowsAsync<JobRequestRejectedException>(() =>
             runner.ExecuteAsync(store, Guid.NewGuid(), task, "groq", null, CancellationToken.None));
         Assert.Single(store.Runs);
@@ -195,6 +208,10 @@ public class PersonalJobRunTests
                 var unavailable = await ownerClient.PostAsJsonAsync($"/personal/tasks/{taskId}/runs", new { providerId = "offline-mock" });
                 Assert.Equal(HttpStatusCode.ServiceUnavailable, unavailable.StatusCode);
                 await db.ExecuteAsync(PersonalJobSchema.MigrationSql);
+
+                var missing = await ownerClient.PostAsJsonAsync($"/personal/tasks/{taskId}/runs", new { providerId = "" });
+                Assert.Equal(HttpStatusCode.BadRequest, missing.StatusCode);
+                Assert.Contains("provider-required", await missing.Content.ReadAsStringAsync(), StringComparison.Ordinal);
 
                 var created = await ownerClient.PostAsJsonAsync($"/personal/tasks/{taskId}/runs", new { providerId = "offline-mock" });
                 Assert.Equal(HttpStatusCode.Created, created.StatusCode);

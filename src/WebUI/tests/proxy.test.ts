@@ -170,6 +170,18 @@ describe('local development proxy', () => {
     })).status).toBe(201);
     expect(JSON.parse(received.at(-1)!.body)).toEqual({ providerId: 'groq', apiKey: key });
     received.length = 0;
+    const missing = await fetch(`${origin}/api/personal/tasks/${created.id}/runs`, {
+      method: 'POST', headers, body: JSON.stringify({ providerId: '' }),
+    });
+    expect(missing.status).toBe(400);
+    expect(await missing.text()).toBe('Choose a provider before running.');
+    const disabled = await fetch(`${origin}/api/personal/tasks/${created.id}/runs`, {
+      method: 'POST', headers, body: JSON.stringify({ providerId: 'disabled', apiKey: key }),
+    });
+    expect(disabled.status).toBe(400);
+    const disabledText = await disabled.text();
+    expect(disabledText).toBe('Choose a provider before running.');
+    expect(disabledText).not.toContain(key);
     const rejected = await fetch(`${origin}/api/personal/tasks/${created.id}/runs`, {
       method: 'POST', headers, body: JSON.stringify({ providerId: 'local-ollama', apiKey: key }),
     });

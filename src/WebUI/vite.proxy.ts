@@ -223,8 +223,10 @@ async function userAuthRequest(
     return;
   }
   if (isRunStart) {
+    if (fields.providerId === undefined || fields.providerId === '' || fields.providerId === 'disabled')
+      return reject(res, 400, 'Choose a provider before running.');
     if (typeof fields.providerId !== 'string' || !/^[a-z0-9-]{1,40}$/.test(fields.providerId))
-      return reject(res, 400, 'Invalid personal job request.');
+      return reject(res, 400, 'Choose a provider before running.');
     if (fields.providerId === 'offline-mock') {
       if (Object.keys(fields).length !== 1)
         return reject(res, 400, 'Invalid personal job request.');
