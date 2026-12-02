@@ -482,12 +482,12 @@ public class PersonalJobRunTests
                 Assert.Equal(3, queue.Payloads.Count);
 
                 var quota = new SqlOperatorKeyQuotaStore(cs);
-                var yesterday = new DateOnly(2026, 12, 1);
-                Assert.True(await quota.TryConsumeAsync(owner.Id, yesterday, 2, CancellationToken.None));
-                Assert.True(await quota.TryConsumeAsync(owner.Id, yesterday, 2, CancellationToken.None));
-                Assert.False(await quota.TryConsumeAsync(owner.Id, yesterday, 2, CancellationToken.None));
-                Assert.True(await quota.TryConsumeAsync(other.Id, yesterday, 2, CancellationToken.None));
-                Assert.True(await quota.TryConsumeAsync(owner.Id, yesterday.AddDays(1), 2, CancellationToken.None));
+                var testDate = new DateOnly(2020, 1, 1);
+                Assert.True(await quota.TryConsumeAsync(owner.Id, testDate, 2, CancellationToken.None));
+                Assert.True(await quota.TryConsumeAsync(owner.Id, testDate, 2, CancellationToken.None));
+                Assert.False(await quota.TryConsumeAsync(owner.Id, testDate, 2, CancellationToken.None));
+                Assert.True(await quota.TryConsumeAsync(other.Id, testDate, 2, CancellationToken.None));
+                Assert.True(await quota.TryConsumeAsync(owner.Id, testDate.AddDays(1), 2, CancellationToken.None));
             }
             finally
             {

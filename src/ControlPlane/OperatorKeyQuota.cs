@@ -1,3 +1,4 @@
+using System.Globalization;
 using Dapper;
 using Microsoft.Extensions.Configuration;
 using Npgsql;
@@ -41,12 +42,12 @@ internal sealed class SqlOperatorKeyQuotaStore(string connectionString)
         await using var connection = new NpgsqlConnection(connectionString);
         return await connection.QuerySingleOrDefaultAsync<bool>(new CommandDefinition("""
             insert into hic_operator_key_daily_usage (owner_user_id, usage_date_utc, job_count)
-            values (@OwnerId, @UtcDate, 1)
+            values (@OwnerId, cast(@UtcDate as date), 1)
             on conflict (owner_user_id, usage_date_utc) do update
             set job_count = hic_operator_key_daily_usage.job_count + 1
             where hic_operator_key_daily_usage.job_count < @DailyLimit
             returning true;
-            """, new { OwnerId = ownerId, UtcDate = utcDate, DailyLimit = dailyLimit },
+            """, new { OwnerId = ownerId, UtcDate = utcDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), DailyLimit = dailyLimit },
             cancellationToken: cancellationToken));
     }
 }
