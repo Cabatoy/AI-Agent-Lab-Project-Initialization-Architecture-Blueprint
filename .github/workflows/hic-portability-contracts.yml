@@ -2,12 +2,14 @@ name: HIC Portability Contract Checks
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, p0/portable-development-contracts]
     paths:
       - 'AGENTS.md'
       - 'contracts/development/**'
       - 'docs-md/development-continuity.md'
       - 'tests/portability_contract_tests.py'
+      - 'tests/portable_dev_coordination_tests.py'
+      - 'tools/portable-dev/**'
       - '.github/workflows/hic-portability-contracts.yml'
   workflow_dispatch:
 
@@ -21,4 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Run provider-neutral offline contract checks
-        run: python3 -m unittest tests/portability_contract_tests.py
+        run: |
+          python3 -m unittest \
+            tests/portability_contract_tests.py \
+            tests/portable_dev_coordination_tests.py

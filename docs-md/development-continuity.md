@@ -41,11 +41,22 @@ tests in `tests/portability_contract_tests.py`. This validates repository
 contracts only; it does not claim that a scheduler, durable claim store,
 provider adapter, or external integration is operational.
 
-The next implementation slice must provide a durable shared claim and
-handover reference implementation with restart-safe lease and event
-deduplication tests. No particular vendor is required. A provider lacking a
-needed API or agent runtime may require a separate supported adapter or may be
-ineligible.
+The durable coordination reference implementation is now in
+`tools/portable-dev/coordination.py`, with restart, expiry, competing-claim,
+heartbeat, release, and duplicate-event tests in
+`tests/portable_dev_coordination_tests.py`. It is offline reference code, not
+a deployed scheduler or production coordination service. The next slice must
+define a supported adapter boundary and cold-start handover scenario. No
+particular vendor is required. A provider lacking a needed API or agent
+runtime may require a separate supported adapter or may be ineligible.
+Claims require the matching agent and lease token to renew; expired or
+reassigned tokens cannot be reused. `released` tasks can be reclaimed with a
+new token. Completed tasks are terminal. Blocked tasks require explicit recovery
+with a fresh token and a recorded evidence reference.
+
+The recovery evidence reference is for audit. A future adapter must verify
+operator authorization and validate a redacted evidence reference before
+calling `reopen_blocked()`.
 
 ## Portability acceptance gate
 
@@ -60,3 +71,37 @@ ineligible.
 This baseline does not implement the scheduler, durable task leases, provider
 adapters, or full cold-start acceptance test. Track remaining work in #243;
 use small reviewed PRs.
+
+## Devir teslim — SQLite koordinasyon referansı, 2026-12-02
+
+Bu not yalnızca `tools/portable-dev/coordination.py` içindir. Paylaşılan HTTPS
+servisi, #249 ve ürün çalışma zamanı bu değişiklikle yazılmadı. Scheduler
+açılmadı. Üretim veritabanı, canlı migration, Developer Relay, #229 ve
+RunWithHIC kapsam dışıdır.
+
+- Aynı `event_id`, aynı kanonik payload ve aynı issue yeniden gelirse
+  `record_event` `False` döner ve satırı değiştirmez.
+- Aynı `event_id` farklı payload veya farklı issue ile gelirse `EventConflict`
+  yükselir. `status_code` 409'dur. Mesaj sabittir: `event id is already
+  recorded with a different payload`. Gövde, lease kimliği ve fencing özeti
+  mesaja girmez. Saklanan satır değişmez.
+- Claim, heartbeat, release ve recovery hataları lease kimliğini veya onun
+  SHA-256 özetini istisna metnine, standart çıktıya, standart hataya veya
+  loga yazmaz. Referans, lease değerini yerel SQLite satırında tutmaya devam
+  eder; bu satır bir log değildir. Özet saklama HTTPS servisinin işidir.
+
+Yerel doğrulama, üretim veya paylaşılan bir veritabanına bağlanmadan alındı.
+Kod değişikliği `de585de9d313a005563c0b4d478695fe9faace00` üzerindedir.
+`python3 -m unittest tests/portability_contract_tests.py tests/portable_dev_coordination_tests.py`
+20 test, `OK`. `python3 -m py_compile tools/portable-dev/coordination.py tests/portable_dev_coordination_tests.py`
+ve `git diff --check` geçti.
+
+#248 başı `9a4093c15068194380fe85621c85bcaa49abd85a`, `git merge-tree` ile bu
+dalın üzerine metin çatışması olmadan oturur. Birleşik ağaçta
+`python3 -m unittest tests.shared_coordination_tests tests.portability_contract_tests tests.portable_dev_coordination_tests`
+41 test, `OK`. `tests.shared_coordination_integration_tests` DSN olmadığı için
+6 test atladı; atlanan test başarı sayılmaz ve bu kontrol için veritabanı
+açılmadı. #248'in continuity paragrafındaki "different payload is still a
+known follow-up" cümlesi birleşmede durur ve bu düzeltmeden sonra eskidir.
+Aynı eski takip cümlesi `tools/portable-dev/shared/README.md` içindedir.
+#248 dalına yazılmadı.
