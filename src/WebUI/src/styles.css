@@ -193,3 +193,12 @@ footer span { margin: 0 6px; }
   .auth-actions > button { flex: 1 1 130px; }
   .preview-boundary { align-items: flex-start; flex-direction: column; padding: 13px 16px; }
 }
+.dashboard-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
+.dashboard-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.dashboard-grid > * { min-width: 0; }
+.dashboard-grid ul { list-style: none; margin: 0; padding: 0; }
+.dashboard-grid li { border-top: 1px solid #253246; padding: 12px 0; overflow-wrap: anywhere; }
+@media (max-width: 767px) {
+  .dashboard-heading { align-items: start; flex-direction: column; }
+  .dashboard-grid { grid-template-columns: minmax(0, 1fr); }
+}

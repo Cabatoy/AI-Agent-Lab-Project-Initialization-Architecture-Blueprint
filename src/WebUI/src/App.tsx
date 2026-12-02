@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api, type Health, type Plan, type Task } from './api';
+import {
+  api, type Health, type PersonalConversation, type PersonalTask, type Plan, type Task,
+} from './api';
 import { CommandCenter } from './CommandCenter';
 import { LocalRunnerWorkflow } from './LocalRunnerWorkflow';
 import { LocalDiagnosticsPanel } from './LocalDiagnosticsPanel';
@@ -7,13 +9,15 @@ import { NativeWorkspacePanel } from './NativeWorkspacePanel';
 import { PlanningWorkflow } from './PlanningWorkflow';
 import { Status } from './components';
 import { AuthExperience } from './AuthExperience';
+import { readState, useDashboard } from './useDashboard';
 
-type Page = 'Command Center' | 'Planning' | 'Local Runner' | 'Overview' | 'Tasks' | 'Plans' | 'Agents' | 'Models & Providers' | 'Approvals';
+type Page = 'Command Center' | 'Planning' | 'Local Runner' | 'Dashboard' | 'Overview' | 'Tasks' | 'Plans' | 'Agents' | 'Models & Providers' | 'Approvals';
 type Resource<T> = { data: T | null; error: string | null };
 const pages: { name: Page; icon: string }[] = [
   { name: 'Command Center', icon: '⌘' },
   { name: 'Planning', icon: '◇' },
   { name: 'Local Runner', icon: '▶' },
+  { name: 'Dashboard', icon: '◫' },
   { name: 'Overview', icon: '◫' }, { name: 'Tasks', icon: '▤' },
   { name: 'Plans', icon: '◇' }, { name: 'Agents', icon: '⬡' },
   { name: 'Models & Providers', icon: '◈' }, { name: 'Approvals', icon: '✓' },
@@ -22,6 +26,7 @@ const subtitles: Partial<Record<Page, string>> = {
   'Command Center': 'Describe work in natural language and save it as a Draft task.',
   'Local Runner': 'Approve one exact, read-only local system health action and review its durable result.',
   Planning: 'Select the configured repository and review a local, versioned plan preview.',
+  Dashboard: 'Review personal tasks and conversations from your authenticated account.',
   Overview: 'Your local software factory, in view.',
   Tasks: 'Inspect task state from the Control Plane.',
   Plans: 'Review available execution plans.',
@@ -98,6 +103,54 @@ function Planned({ page }: { page: Page }) {
     <span className="outline-badge">Not implemented</span></section>;
 }
 
+function DashboardOverview() {
+  const dashboard = useDashboard();
+  const { account, tasks, conversations, loading, online, now, refresh } = dashboard;
+  const taskState = readState(tasks, now, online);
+  const conversationState = readState(conversations, now, online);
+  const unavailable = (state: string) => state === 'unauthenticated' ? 'Sign in to view personal data.' :
+    state === 'forbidden' ? 'Access to personal data is denied.' : 'Personal data is unavailable.';
+  return <>
+    <div className="dashboard-heading"><div><p className="eyebrow">PERSONAL ACCOUNT</p>
+      <p className="muted">Only authenticated personal task and conversation records are shown.</p></div>
+      <button className="refresh" disabled={loading || !online} onClick={() => void refresh()}>
+        {loading ? 'Refreshing…' : '↻  Refresh personal data'}
+      </button></div>
+    {!account.data && <div className="notice" role="status">{account.error ?? unavailable(readState(account, now, online))}</div>}
+    <div className="metrics">
+      <section className="metric"><span className="label">PERSONAL TASKS</span>
+        <strong>{tasks.data === null ? '—' : tasks.data.length}</strong>
+        <p>{tasks.error ?? (taskState === 'stale' ? 'Showing previously verified data.' : 'Scoped to your account.')}</p></section>
+      <section className="metric"><span className="label">CONVERSATIONS</span>
+        <strong>{conversations.data === null ? '—' : conversations.data.length}</strong>
+        <p>{conversations.error ?? (conversationState === 'stale' ? 'Showing previously verified data.' : 'Scoped to your account.')}</p></section>
+      <section className="metric"><span className="label">SESSION</span>
+        <strong>{account.data ? 'Verified' : 'Unavailable'}</strong>
+        <p>{account.data?.email ?? account.error ?? 'No authenticated account.'}</p></section>
+    </div>
+    <div className="dashboard-grid">
+      <section className="panel" aria-labelledby="personal-tasks-title">
+        <div className="panel-heading"><div><p className="eyebrow">YOUR WORK</p><h2 id="personal-tasks-title">Recent personal tasks</h2></div>
+          <span className="outline-badge">READ ONLY</span></div>
+        {tasks.data === null ? <div className={tasks.error ? 'notice error' : 'notice'} role={tasks.error ? 'alert' : 'status'}>
+          {tasks.error ?? unavailable(taskState)}</div> : tasks.data.length === 0 ? <div className="notice">No personal tasks yet.</div> :
+          <ul>{tasks.data.slice(0, 5).map((task: PersonalTask) => <li key={task.id}>
+            <strong>{task.title}</strong><span className="muted small"> · {displayDate(task.createdAtUtc)}</span>
+          </li>)}</ul>}
+      </section>
+      <section className="panel" aria-labelledby="personal-conversations-title">
+        <div className="panel-heading"><div><p className="eyebrow">YOUR HISTORY</p><h2 id="personal-conversations-title">Recent conversations</h2></div>
+          <span className="outline-badge">READ ONLY</span></div>
+        {conversations.data === null ? <div className={conversations.error ? 'notice error' : 'notice'} role={conversations.error ? 'alert' : 'status'}>
+          {conversations.error ?? unavailable(conversationState)}</div> : conversations.data.length === 0 ? <div className="notice">No personal conversations yet.</div> :
+          <ul>{conversations.data.slice(0, 5).map((conversation: PersonalConversation) => <li key={conversation.id}>
+            <strong>{conversation.title}</strong><span className="muted small"> · {displayDate(conversation.createdAtUtc)}</span>
+          </li>)}</ul>}
+      </section>
+    </div>
+  </>;
+}
+
 export function DeveloperPreview({ onBack }: { onBack?: () => void } = {}) {
   const [page, setPage] = useState<Page>('Overview');
   const [health, setHealth] = useState<Resource<Health>>(initial);
@@ -145,8 +198,8 @@ export function DeveloperPreview({ onBack }: { onBack?: () => void } = {}) {
     <main id="main" className="main" tabIndex={-1}>
       <header className="topbar"><div><span className="breadcrumb">HIC / WORKSPACE /</span> <span>{page.toUpperCase()}</span></div>
         <div className="top-actions"><span className="read-only"><span>●</span> {page === 'Command Center' ? 'DRAFT CREATION ONLY' : page === 'Local Runner' ? 'HUMAN-APPROVED LOCAL RUN' : 'READ ONLY'}</span>
-          {page !== 'Command Center' && <button className="secondary" onClick={() => navigate('Command Center')}>＋ New task</button>}
-          <button className="refresh" disabled={loading} onClick={() => void refresh()}>{loading ? 'Refreshing…' : '↻  Refresh'}</button></div></header>
+          {page !== 'Command Center' && page !== 'Dashboard' && <button className="secondary" onClick={() => navigate('Command Center')}>＋ New task</button>}
+          {page !== 'Dashboard' && <button className="refresh" disabled={loading} onClick={() => void refresh()}>{loading ? 'Refreshing…' : '↻  Refresh'}</button>}</div></header>
       <div className="content"><div className="page-heading"><div><p className="eyebrow">HUMAN IN CONTROL</p>
         <h1 ref={pageTitle} tabIndex={-1}>{page}</h1><p className="subtitle">{subtitles[page] ?? 'A clear view of what comes next.'}</p></div>
         <div className="last-refresh"><span>LAST SUCCESSFUL REFRESH</span><strong>{lastRefresh ? displayDate(lastRefresh.toISOString()) : 'Not yet available'}</strong></div></div>
@@ -154,6 +207,7 @@ export function DeveloperPreview({ onBack }: { onBack?: () => void } = {}) {
       <CommandCenter hidden={page !== 'Command Center'} onCreated={() => void refresh()} onViewTask={selectTask} onCheckTasks={refresh} />
       {page === 'Local Runner' && <LocalRunnerWorkflow />}
       {page === 'Planning' && <PlanningWorkflow />}
+      {page === 'Dashboard' && <DashboardOverview />}
       {page === 'Command Center' && <LocalDiagnosticsPanel />}
       {page === 'Command Center' && <NativeWorkspacePanel />}
       {page === 'Command Center' && <section className="panel"><div className="panel-heading"><div><p className="eyebrow">CONTROL PLANE</p><h2>Recent tasks</h2></div>

@@ -6,8 +6,20 @@ import { UNSENT_DRAFT_KEY } from './unsentDraft';
 
 vi.mock('./api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./api')>();
-  return { ...actual, api: { health: vi.fn(), tasks: vi.fn(), task: vi.fn(), plans: vi.fn(), createTask: vi.fn(), localDiagnostics: vi.fn(), inspectNativeWorkspace: vi.fn() } };
+  return { ...actual, api: {
+    currentUser: vi.fn(), personalTasks: vi.fn(), personalConversations: vi.fn(),
+    health: vi.fn(), tasks: vi.fn(), task: vi.fn(), plans: vi.fn(), createTask: vi.fn(),
+    localDiagnostics: vi.fn(), inspectNativeWorkspace: vi.fn(),
+  } };
 });
+const user = { id: '00000000-0000-0000-0000-000000000001', email: 'user@example.test', username: 'user' };
+const personalTask = {
+  id: '00000000-0000-0000-0000-000000000002', title: 'Private task', description: 'Personal work',
+  createdAtUtc: '2026-11-06T12:00:00Z',
+};
+const personalConversation = {
+  id: '00000000-0000-0000-0000-000000000003', title: 'Private conversation', createdAtUtc: '2026-11-06T12:00:00Z',
+};
 const item = {
   id: '01234567-89ab-cdef-0123-456789abcdef', title: 'Actual task', description: 'Actual description',
   status: 'Executing', attemptCount: 2, result: 'Actual result', errorMessage: null,
@@ -19,10 +31,36 @@ beforeEach(() => {
   vi.mocked(api.tasks).mockResolvedValue([]);
   vi.mocked(api.plans).mockResolvedValue([]);
   vi.mocked(api.task).mockResolvedValue(item);
+  vi.mocked(api.currentUser).mockResolvedValue(null);
+  vi.mocked(api.personalTasks).mockResolvedValue([]);
+  vi.mocked(api.personalConversations).mockResolvedValue([]);
 });
 afterEach(() => { cleanup(); window.localStorage.clear(); vi.clearAllMocks(); });
 
 describe('dashboard', () => {
+  it('shows personal data only through the authenticated account APIs', async () => {
+    vi.mocked(api.currentUser).mockResolvedValue(user);
+    vi.mocked(api.personalTasks).mockResolvedValue([personalTask]);
+    vi.mocked(api.personalConversations).mockResolvedValue([personalConversation]);
+    render(<App />);
+    await screen.findByText('Connected');
+    const publicCalls = [
+      vi.mocked(api.health).mock.calls.length,
+      vi.mocked(api.tasks).mock.calls.length,
+      vi.mocked(api.plans).mock.calls.length,
+    ];
+
+    fireEvent.click(screen.getByRole('button', { name: 'Dashboard' }));
+    expect(await screen.findByText('Private task')).toBeInTheDocument();
+    expect(screen.getByText('Private conversation')).toBeInTheDocument();
+    expect(api.currentUser).toHaveBeenCalledTimes(2);
+    expect(api.personalTasks).toHaveBeenCalledTimes(1);
+    expect(api.personalConversations).toHaveBeenCalledTimes(1);
+    expect(api.health).toHaveBeenCalledTimes(publicCalls[0]);
+    expect(api.tasks).toHaveBeenCalledTimes(publicCalls[1]);
+    expect(api.plans).toHaveBeenCalledTimes(publicCalls[2]);
+  });
+
   it('shows loading, then real empty states and a successful refresh timestamp', async () => {
     render(<App />);
     expect(screen.getByText('Refreshing Control Plane data…')).toBeInTheDocument();
