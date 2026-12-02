@@ -35,7 +35,10 @@ def certificates(directory):
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     run("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
-        "-subj", "/CN=isolated-test-ca", "-keyout", "ca.key", "-out", "ca.crt")
+        "-subj", "/CN=isolated-test-ca",
+        "-addext", "basicConstraints=critical,CA:TRUE",
+        "-addext", "keyUsage=critical,keyCertSign,cRLSign",
+        "-keyout", "ca.key", "-out", "ca.crt")
     for name in ("server", "agent-a", "agent-b", "operator", "unknown"):
         run("req", "-newkey", "rsa:2048", "-nodes", "-subj", f"/CN={name}",
             "-keyout", f"{name}.key", "-out", f"{name}.csr")

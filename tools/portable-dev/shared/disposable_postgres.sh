@@ -54,6 +54,8 @@ start_postgres() {
   chmod 700 "$ROOT"
   openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
     -subj "/CN=hic-coord-test-ca" \
+    -addext basicConstraints=critical,CA:TRUE \
+    -addext keyUsage=critical,keyCertSign,cRLSign \
     -keyout "$ROOT/pgcerts/ca.key" -out "$ROOT/pgcerts/ca.crt" >/dev/null 2>&1
   openssl req -newkey rsa:2048 -nodes -subj "/CN=127.0.0.1" \
     -keyout "$ROOT/pgcerts/server.key" -out "$ROOT/pgcerts/server.csr" >/dev/null 2>&1
@@ -143,6 +145,8 @@ run_image() {
   mkdir -p "$svc"
   openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
     -subj "/CN=hic-coord-service-ca" \
+    -addext basicConstraints=critical,CA:TRUE \
+    -addext keyUsage=critical,keyCertSign,cRLSign \
     -keyout "$svc/ca.key" -out "$svc/ca.crt" >/dev/null 2>&1
   openssl req -newkey rsa:2048 -nodes -subj "/CN=127.0.0.1" \
     -keyout "$svc/server.key" -out "$svc/server.csr" >/dev/null 2>&1

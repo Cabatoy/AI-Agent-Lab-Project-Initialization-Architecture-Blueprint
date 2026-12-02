@@ -103,7 +103,9 @@ dalına bu değişiklik yazılmadı.
 Yerel kanıt, üretim veya paylaşılan bir veritabanına bağlanmadan alındı:
 
 - `python3 -m unittest tests.shared_coordination_tests tests.portability_contract_tests tests.portable_dev_coordination_tests`:
-  38 test, 1.568 saniye, `OK`. `expectedFailure` yoktur.
+  38 test, 1.568 saniye, `OK`. `expectedFailure` yoktur. Test CA sertifikası
+  `keyUsage=keyCertSign` taşır; GitHub Actions üzerindeki OpenSSL bu uzantı
+  olmadan doğrulamayı reddeder.
 - İlk PostgreSQL kanıtı, bu VM'de `initdb` ile açılan PostgreSQL 16.15
   kümesidir. Adres `127.0.0.1:54329`, veritabanı `hic_coord_test_local`,
   rol `hic_coord_runner` (superuser değil), `sslmode=verify-full`.
