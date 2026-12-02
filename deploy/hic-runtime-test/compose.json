@@ -51,7 +51,10 @@
         "ASPNETCORE_ENVIRONMENT": "Development",
         "ASPNETCORE_URLS": "http://+:8080",
         "ConnectionStrings__Postgres": "Host=postgres;Port=5432;Database=hic_test;Username=hic_test;Password=synthetic-hic-test-only",
-        "ConnectionStrings__Redis": "redis:6379"
+        "ConnectionStrings__Redis": "redis:6379",
+        "HIC_LOCAL_OPERATOR_TOKEN": "${HIC_RUNTIME_TEST_OPERATOR_TOKEN}",
+        "HIC_LOCAL_OPERATOR_ID": "00000000-0000-4000-8000-000000000001",
+        "HIC_WORKER_SERVICE_TOKEN": "${HIC_RUNTIME_TEST_WORKER_TOKEN}"
       },
       "ports": ["127.0.0.1:18080:8080"],
       "networks": ["test"],
@@ -73,7 +76,8 @@
         "MODEL_ENDPOINT": "http://model-stub:8000",
         "MODEL_NAME": "hic-deterministic-stub",
         "MODEL_API_KEY": "",
-        "MODEL_TIMEOUT_SECONDS": "10"
+        "MODEL_TIMEOUT_SECONDS": "10",
+        "HIC_WORKER_SERVICE_TOKEN": "${HIC_RUNTIME_TEST_WORKER_TOKEN}"
       },
       "networks": ["test"],
       "stop_grace_period": "30s",

@@ -136,7 +136,14 @@ var localOperatorSessions = LocalOperatorSessions.Create(
     builder.Configuration["HIC_LOCAL_OPERATOR_TOKEN"],
     builder.Configuration["HIC_LOCAL_OPERATOR_ID"]);
 
+var workerServiceCredential = WorkerServiceCredential.Create(
+    builder.Configuration[WorkerServiceCredential.EnvironmentVariable]);
+
 var app = builder.Build();
+if (workerServiceCredential is null)
+    app.Logger.LogError(
+        "{Variable} is unset or invalid; POST /tasks/{{id}}/status is fail-closed (503) until it is configured.",
+        WorkerServiceCredential.EnvironmentVariable);
 app.UseWhen(context => context.Request.Path.StartsWithSegments("/auth") ||
     context.Request.Path.StartsWithSegments("/account") ||
     context.Request.Path.StartsWithSegments("/personal"),
@@ -420,10 +427,22 @@ app.MapGet("/tasks/{id:guid}", async (Guid id) =>
     .Produces<AgentTask>(StatusCodes.Status200OK)
     .Produces(StatusCodes.Status404NotFound);
 
-app.MapPost("/tasks/{id:guid}/approve", async (Guid id, CancellationToken cancellationToken) =>
+app.MapPost("/tasks/{id:guid}/approve", async (Guid id, HttpContext httpContext, CancellationToken cancellationToken) =>
 {
+    if (localOperatorSessions is null)
+    {
+        return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+    }
+
+    var actorId = localOperatorSessions.Authenticate(httpContext.Request.Headers.Authorization);
+    if (actorId is null)
+    {
+        return Results.StatusCode(StatusCodes.Status401Unauthorized);
+    }
+
     var transition = await TaskTransitionStore.ApplyAsync(
-        postgresConnectionString, id, TaskStatuses.Approved, "ApproveTask", cancellationToken: cancellationToken);
+        postgresConnectionString, id, TaskStatuses.Approved, "ApproveTask",
+        cancellationToken: cancellationToken, expectedStatus: TaskStatuses.Draft);
     if (transition.Outcome != TransitionOutcome.Accepted)
         return TransitionError(transition);
 
@@ -433,33 +452,21 @@ app.MapPost("/tasks/{id:guid}/approve", async (Guid id, CancellationToken cancel
 })
     .WithName("ApproveTask")
     .WithSummary("Approve a task")
-    .WithDescription("Approves a Draft task and places it on the worker queue.")
+    .WithDescription("Approves a Draft task and places it on the worker queue. Requires Bearer token authorization.")
     .Produces(StatusCodes.Status200OK)
     .Produces(StatusCodes.Status400BadRequest)
     .Produces(StatusCodes.Status409Conflict)
-    .Produces(StatusCodes.Status404NotFound);
+    .Produces(StatusCodes.Status404NotFound)
+    .Produces(StatusCodes.Status401Unauthorized)
+    .Produces(StatusCodes.Status503ServiceUnavailable);
 
-app.MapPost("/tasks/{id:guid}/retry", async (Guid id, CancellationToken cancellationToken) =>
+app.MapPost("/tasks/{id:guid}/status", async (Guid id, UpdateTaskStatusRequest request, HttpContext httpContext, CancellationToken cancellationToken) =>
 {
-    var transition = await TaskTransitionStore.ApplyAsync(
-        postgresConnectionString, id, TaskStatuses.Retrying, "RetryTask", cancellationToken: cancellationToken);
-    if (transition.Outcome != TransitionOutcome.Accepted)
-        return TransitionError(transition);
+    if (workerServiceCredential is null)
+        return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+    if (!workerServiceCredential.Authenticate(httpContext.Request.Headers.Authorization))
+        return Results.StatusCode(StatusCodes.Status401Unauthorized);
 
-    await redisDb.ListRightPushAsync(queueKey, id.ToString());
-
-    return Results.Ok(new { id, status = TaskStatuses.Retrying });
-})
-    .WithName("RetryTask")
-    .WithSummary("Retry a failed task")
-    .WithDescription("Moves a Failed task back to the worker queue.")
-    .Produces(StatusCodes.Status200OK)
-    .Produces(StatusCodes.Status400BadRequest)
-    .Produces(StatusCodes.Status409Conflict)
-    .Produces(StatusCodes.Status404NotFound);
-
-app.MapPost("/tasks/{id:guid}/status", async (Guid id, UpdateTaskStatusRequest request, CancellationToken cancellationToken) =>
-{
     if (!TaskStatusTransitions.IsKnownStatus(request.Status))
     {
         return Results.BadRequest(new { error = "Unsupported status." });
@@ -474,11 +481,13 @@ app.MapPost("/tasks/{id:guid}/status", async (Guid id, UpdateTaskStatusRequest r
 })
     .WithName("UpdateTaskStatus")
     .WithSummary("Update task status")
-    .WithDescription("Updates a task's status, attempt count, result, and error details.")
+    .WithDescription("Updates a task's status, attempt count, result, and error details. Requires the restricted Worker service credential (HIC_WORKER_SERVICE_TOKEN); operator sessions are not accepted.")
     .Produces(StatusCodes.Status200OK)
     .Produces(StatusCodes.Status400BadRequest)
     .Produces(StatusCodes.Status409Conflict)
-    .Produces(StatusCodes.Status404NotFound);
+    .Produces(StatusCodes.Status404NotFound)
+    .Produces(StatusCodes.Status401Unauthorized)
+    .Produces(StatusCodes.Status503ServiceUnavailable);
 
 app.MapPost("/tasks/{id:guid}/executions/claim", async (Guid id, ClaimExecutionRequest request, CancellationToken cancellationToken) =>
 {
@@ -507,111 +516,7 @@ static IResult TransitionError(TransitionResult transition) => transition.Outcom
     _ => throw new InvalidOperationException("Expected a rejected transition.")
 };
 
-app.MapGet("/plans", async () =>
-{
-    await using var connection = new NpgsqlConnection(postgresConnectionString);
-    var plans = await connection.QueryAsync<ExecutionPlan>(@"
-        select id,
-               project_key as ProjectKey,
-               request_title as RequestTitle,
-               request_description as RequestDescription,
-               status,
-               plan_summary as PlanSummary,
-               created_at_utc as CreatedAtUtc,
-               updated_at_utc as UpdatedAtUtc
-        from execution_plans
-        order by created_at_utc desc;");
-
-    return Results.Ok(plans);
-})
-    .WithName("ListPlans")
-    .WithSummary("List plans")
-    .WithDescription("Returns execution plans ordered by creation time, newest first.")
-    .Produces<IEnumerable<ExecutionPlan>>(StatusCodes.Status200OK);
-
-app.MapPost("/plans/generate", async (GeneratePlanRequest request) =>
-{
-    if (string.IsNullOrWhiteSpace(request.RequestTitle))
-    {
-        return Results.BadRequest(new { error = "RequestTitle is required." });
-    }
-
-    var now = DateTime.UtcNow;
-    var plan = new ExecutionPlan(
-        Id: Guid.NewGuid(),
-        ProjectKey: request.ProjectKey?.Trim(),
-        RequestTitle: request.RequestTitle.Trim(),
-        RequestDescription: request.RequestDescription?.Trim(),
-        Status: PlanStatuses.Proposed,
-        PlanSummary: BuildPlanSummary(request.RequestTitle, request.RequestDescription),
-        CreatedAtUtc: now,
-        UpdatedAtUtc: now);
-
-    await using var connection = new NpgsqlConnection(postgresConnectionString);
-    await connection.ExecuteAsync(@"
-        insert into execution_plans
-            (id, project_key, request_title, request_description, status, plan_summary, created_at_utc, updated_at_utc)
-        values
-            (@Id, @ProjectKey, @RequestTitle, @RequestDescription, @Status, @PlanSummary, @CreatedAtUtc, @UpdatedAtUtc);", plan);
-
-    return Results.Created($"/plans/{plan.Id}", plan);
-})
-    .WithName("GeneratePlan")
-    .WithSummary("Generate a plan skeleton")
-    .WithDescription("Creates a proposed execution plan from request metadata.")
-    .Produces<ExecutionPlan>(StatusCodes.Status201Created)
-    .Produces(StatusCodes.Status400BadRequest);
-
-app.MapPost("/plans/{id:guid}/approve", async (Guid id) =>
-{
-    await using var connection = new NpgsqlConnection(postgresConnectionString);
-
-    var currentStatus = await connection.QuerySingleOrDefaultAsync<string>(
-        "select status from execution_plans where id = @Id;",
-        new { Id = id });
-
-    if (currentStatus is null)
-    {
-        return Results.NotFound();
-    }
-
-    if (!PlanStatusTransitions.TryValidateTransition(currentStatus, PlanStatuses.Approved, out var errorMessage))
-    {
-        return Results.BadRequest(new { error = errorMessage });
-    }
-
-    await connection.ExecuteAsync(@"
-        update execution_plans
-        set status = @Status,
-            updated_at_utc = @UpdatedAtUtc
-        where id = @Id;",
-        new { Id = id, Status = PlanStatuses.Approved, UpdatedAtUtc = DateTime.UtcNow });
-
-    return Results.Ok(new { id, status = PlanStatuses.Approved });
-})
-    .WithName("ApprovePlan")
-    .WithSummary("Approve a proposed plan")
-    .WithDescription("Approves a plan generated by /plans/generate.")
-    .Produces(StatusCodes.Status200OK)
-    .Produces(StatusCodes.Status400BadRequest)
-    .Produces(StatusCodes.Status404NotFound);
-
 app.Run();
-
-static string BuildPlanSummary(string requestTitle, string? requestDescription)
-{
-    var description = string.IsNullOrWhiteSpace(requestDescription)
-        ? "No description provided."
-        : requestDescription.Trim();
-
-    return $"""
-Plan skeleton for: {requestTitle.Trim()}
-- Analyze scope and constraints
-- Break down into tasks with dependencies
-- Define validation and approval gates
-Input description: {description}
-""";
-}
 
 static async Task<ConnectionMultiplexer> ConnectRedisWithRetryAsync(string connectionString, ILogger logger)
 {
@@ -834,54 +739,6 @@ internal static class TaskStatusTransitions
         return true;
     }
 }
-
-internal static class PlanStatuses
-{
-    public const string Proposed = "Proposed";
-    public const string Approved = "Approved";
-    public const string Rejected = "Rejected";
-}
-
-internal static class PlanStatusTransitions
-{
-    private static readonly Dictionary<string, HashSet<string>> AllowedTransitions =
-        new(StringComparer.OrdinalIgnoreCase)
-        {
-            [PlanStatuses.Proposed] = [PlanStatuses.Approved, PlanStatuses.Rejected],
-            [PlanStatuses.Approved] = [],
-            [PlanStatuses.Rejected] = []
-        };
-
-    public static bool TryValidateTransition(string currentStatus, string targetStatus, out string? errorMessage)
-    {
-        if (!AllowedTransitions.ContainsKey(currentStatus))
-        {
-            errorMessage = $"Current plan status '{currentStatus}' is not supported.";
-            return false;
-        }
-
-        if (!AllowedTransitions.TryGetValue(currentStatus, out var nextStatuses) || !nextStatuses.Contains(targetStatus))
-        {
-            errorMessage = $"Invalid plan status transition from '{currentStatus}' to '{targetStatus}'.";
-            return false;
-        }
-
-        errorMessage = null;
-        return true;
-    }
-}
-
-internal sealed record GeneratePlanRequest(string? ProjectKey, string RequestTitle, string? RequestDescription);
-
-internal sealed record ExecutionPlan(
-    Guid Id,
-    string? ProjectKey,
-    string RequestTitle,
-    string? RequestDescription,
-    string Status,
-    string PlanSummary,
-    DateTime CreatedAtUtc,
-    DateTime UpdatedAtUtc);
 
 internal sealed record CreateTaskRequest(string Title, string? Description);
 

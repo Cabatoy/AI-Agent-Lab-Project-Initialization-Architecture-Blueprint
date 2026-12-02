@@ -400,6 +400,12 @@ wait_control_plane() {
 invoke_smoke_test() {
   local base="$1"
   local create_response task_id approve_response state_response state
+  local operator_session_token="${HIC_OPERATOR_SESSION_TOKEN:-}"
+
+  if [[ ! "$operator_session_token" =~ ^[A-Za-z0-9+/]{43}=$ ]]; then
+    echo 'Smoke testi için haricî HIC_OPERATOR_SESSION_TOKEN operatör oturumu gereklidir.' >&2
+    return 1
+  fi
 
   create_response="$(curl --silent --show-error -X POST "$base/tasks" -H 'Content-Type: application/json' --data-raw '{"title":"LLM bootstrap smoke test","description":"kisa bir uygulama plani uret"}')"
   task_id="$(printf '%s' "$create_response" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')"
@@ -409,7 +415,8 @@ invoke_smoke_test() {
     return
   fi
 
-  approve_response="$(curl --silent --show-error -X POST "$base/tasks/$task_id/approve")"
+  approve_response="$(printf '%s %s\n' 'Authorization: Bearer' "$operator_session_token" |
+    curl --silent --show-error --fail -X POST "$base/tasks/$task_id/approve" --header @-)"
   printf 'Smoke test approve: %s\n' "$approve_response"
 
   for i in $(seq 1 20); do

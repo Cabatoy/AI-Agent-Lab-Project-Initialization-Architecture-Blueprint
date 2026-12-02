@@ -69,7 +69,7 @@ normalize edilir ve benzersiz olmalıdır; her parola en az 12 karakterdir.
 Eksik parolalar, weak/boş parolalar, duplicate identifier ve production ortamı
 fail closed davranır. Bu mekanizma sentetik hesapların kalıcı idempotent
 provisioning'i içindir; gerçek credential veya canlı kullanıcı verisi kabul
-etmez. `/tasks`, `/plans` ve legacy developer preview erişimi bu mekanizmayla
+etmez. `/tasks` ve legacy developer preview erişimi bu mekanizmayla
 kullanıcıya özel workspace olarak genişletilmez.
 
 Yayımlanmış PDF'ler önceki belge snapshot'ını korur ve eski kaynak yollarını
@@ -140,8 +140,9 @@ Servisler:
 1. Task oluştur:
    - `POST <CONTROL_PLANE_URL>/tasks`
    - Body: `{ "title": "İlk görev", "description": "Local workflow testi" }`
-2. Task onayla (kuyruğa girer):
+2. Task onayla (kuyruğa girer; operatör oturumu gerekir, `Authorization: Bearer <session>`):
    - `POST <CONTROL_PLANE_URL>/tasks/{taskId}/approve`
+   - Worker durum yazımı için Control Plane ve Worker'a aynı `HIC_WORKER_SERVICE_TOKEN` (32 rastgele byte'ın Base64'ü, yalnız ortam değişkeni) verilmelidir; bu kimlik yalnız `POST /tasks/{id}/status` için geçerlidir. Ayrıntı: [Worker service credential](docs/human-in-control/WORKER_SERVICE_CREDENTIAL.md).
 3. Task durumlarını izle:
    - `GET <CONTROL_PLANE_URL>/tasks/{taskId}`
 

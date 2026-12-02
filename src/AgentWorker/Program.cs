@@ -19,6 +19,7 @@ internal sealed class Worker : BackgroundService
 {
     private readonly ILogger<Worker> _logger;
     private readonly string _controlPlaneUrl;
+    private readonly string? _workerServiceToken;
     private readonly string _redisConnectionString;
     private readonly string _queueKey;
     private readonly string _deadLetterQueueKey;
@@ -38,10 +39,12 @@ internal sealed class Worker : BackgroundService
         IModelClient? modelClient,
         PersonalJobWorker? personalJobs,
         ModelOptions? modelOptions,
-        string? controlPlaneUrl)
+        string? controlPlaneUrl,
+        string? workerServiceToken = null)
     {
         _logger = logger;
         _controlPlaneUrl = (controlPlaneUrl ?? Environment.GetEnvironmentVariable("CONTROL_PLANE_URL") ?? "http://localhost:8080").TrimEnd('/');
+        _workerServiceToken = workerServiceToken ?? Environment.GetEnvironmentVariable("HIC_WORKER_SERVICE_TOKEN");
         _redisConnectionString = Environment.GetEnvironmentVariable("ConnectionStrings__Redis") ?? "localhost:6379";
         _queueKey = Environment.GetEnvironmentVariable("TASK_QUEUE_KEY") ?? "agentlab:task-queue";
         _deadLetterQueueKey = Environment.GetEnvironmentVariable("TASK_DEAD_LETTER_QUEUE_KEY") ?? "agentlab:task-queue:dead-letter";
@@ -64,6 +67,8 @@ internal sealed class Worker : BackgroundService
         var redisDb = redis.GetDatabase();
 
         _logger.LogInformation("Worker started. Queue={QueueKey}, ModelProvider={ModelProvider}", _queueKey, _modelOptions.Provider);
+        if (string.IsNullOrWhiteSpace(_workerServiceToken))
+            _logger.LogError("CONFIGURATION ERROR: HIC_WORKER_SERVICE_TOKEN is not set. The Control Plane will refuse every task status write (401/503); tasks will not be updated until it is configured and the Worker is restarted.");
 
         while (!stoppingToken.IsCancellationRequested)
         {
@@ -345,7 +350,13 @@ internal sealed class Worker : BackgroundService
                 }, new JsonSerializerOptions(JsonSerializerDefaults.Web));
 
                 using var content = new StringContent(payload, Encoding.UTF8, "application/json");
-                using var response = await http.PostAsync($"{_controlPlaneUrl}/tasks/{taskId}/status", content, cancellationToken);
+                using var request = new HttpRequestMessage(HttpMethod.Post, $"{_controlPlaneUrl}/tasks/{taskId}/status")
+                {
+                    Content = content
+                };
+                if (!string.IsNullOrWhiteSpace(_workerServiceToken))
+                    request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _workerServiceToken);
+                using var response = await http.SendAsync(request, cancellationToken);
 
                 if (response.IsSuccessStatusCode)
                 {
@@ -365,6 +376,7 @@ internal sealed class Worker : BackgroundService
                     return StatusUpdateOutcome.TransientOrUnknown;
                 }
 
+                LogStatusCredentialProblem(response.StatusCode, taskId);
                 var transient = IsTransientStatusCode(response.StatusCode);
                 _logger.LogWarning("Status update failed. Attempt={Attempt}/{MaxAttempts}, Task={TaskId}, Status={Status}, Code={Code}, Transient={Transient}",
                     attempt, maxAttempts, taskId, status, (int)response.StatusCode, transient);
@@ -387,6 +399,16 @@ internal sealed class Worker : BackgroundService
             await Task.Delay(TimeSpan.FromSeconds(attempt), cancellationToken);
         }
         throw new InvalidOperationException("Status retry loop completed without an outcome.");
+    }
+
+    private void LogStatusCredentialProblem(HttpStatusCode statusCode, Guid taskId)
+    {
+        if (statusCode == HttpStatusCode.ServiceUnavailable)
+            _logger.LogError("CONFIGURATION ERROR: Control Plane refused the status write with 503 because HIC_WORKER_SERVICE_TOKEN is not configured on the Control Plane (fail-closed). Task state was NOT updated. TaskId={TaskId}", taskId);
+        else if (statusCode == HttpStatusCode.Unauthorized && string.IsNullOrWhiteSpace(_workerServiceToken))
+            _logger.LogError("CONFIGURATION ERROR: Status write refused (401) because HIC_WORKER_SERVICE_TOKEN is not set on the Worker. Task state was NOT updated. TaskId={TaskId}", taskId);
+        else if (statusCode == HttpStatusCode.Unauthorized)
+            _logger.LogError("CONFIGURATION ERROR: Status write refused (401): the Control Plane rejected the Worker service credential (HIC_WORKER_SERVICE_TOKEN mismatch). Task state was NOT updated. TaskId={TaskId}", taskId);
     }
 
     private async Task<TaskPayload?> GetTaskAsync(HttpClient http, Guid taskId, CancellationToken cancellationToken)

@@ -1,3 +1,5 @@
+param([switch]$CredentialsOnly)
+
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2
 $harness = Join-Path $PSScriptRoot 'runtime-test.ps1'
@@ -46,6 +48,105 @@ function With-SourceText([string]$Text, [scriptblock]$Body) {
     } finally {
         if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path }
     }
+}
+
+Test-Case 'Credential references contain no fixed tokens and reject unrelated interpolation' {
+    Assert-True ($template.services.'control-plane'.environment.HIC_LOCAL_OPERATOR_TOKEN -ceq
+        '${HIC_RUNTIME_TEST_OPERATOR_TOKEN}') 'Hardcoded operator credential remains.'
+    Assert-CredentialReferences
+    $original = $template.services.'control-plane'.environment.HIC_LOCAL_OPERATOR_TOKEN
+    try {
+        $template.services.'control-plane'.environment.HIC_LOCAL_OPERATOR_TOKEN = 'not-a-token-reference'
+        Expect-Error { Assert-CredentialReferences } 'credential references'
+    } finally { $template.services.'control-plane'.environment.HIC_LOCAL_OPERATOR_TOKEN = $original }
+    $originalCommand = $template.services.redis.command
+    $template.services.redis.command = '${UNTRUSTED_COMMAND}'
+    try {
+        Expect-Error { Assert-CredentialReferences } 'Environment interpolation'
+    } finally { $template.services.redis.command = $originalCommand }
+}
+Test-Case 'Every invocation generates distinct 32-byte credentials without writing state' {
+    $first = New-RuntimeCredentials
+    $second = New-RuntimeCredentials
+    foreach ($name in $first.Keys) {
+        Assert-True ($first[$name] -match '^[A-Za-z0-9+/]{43}=$' -and
+            [Convert]::FromBase64String($first[$name]).Length -eq 32) 'Invalid generated credential.'
+        Assert-True ($first[$name] -cne $second[$name]) 'Credentials were reused.'
+    }
+    Assert-True ($first.HIC_RUNTIME_TEST_WORKER_TOKEN -cne $first.HIC_RUNTIME_TEST_OPERATOR_TOKEN) 'Identities must differ.'
+}
+Test-Case 'Staged actions reuse only the validated API credentials and reject Worker mismatch' {
+    $issued = New-RuntimeCredentials
+    $cp = [pscustomobject]@{ Config = [pscustomobject]@{ Env = @(
+        "HIC_WORKER_SERVICE_TOKEN=$($issued.HIC_RUNTIME_TEST_WORKER_TOKEN)",
+        "HIC_LOCAL_OPERATOR_TOKEN=$($issued.HIC_RUNTIME_TEST_OPERATOR_TOKEN)"
+    ) } }
+    $worker = [pscustomobject]@{ Config = [pscustomobject]@{ Env = @(
+        "HIC_WORKER_SERVICE_TOKEN=$($issued.HIC_RUNTIME_TEST_WORKER_TOKEN)"
+    ) } }
+    $actual = Get-RuntimeCredentials @{ 'control-plane' = $cp; 'agent-worker' = $worker }
+    Assert-True ($actual.HIC_RUNTIME_TEST_WORKER_TOKEN -ceq $issued.HIC_RUNTIME_TEST_WORKER_TOKEN -and
+        $actual.HIC_RUNTIME_TEST_OPERATOR_TOKEN -ceq $issued.HIC_RUNTIME_TEST_OPERATOR_TOKEN) 'Staged credential mismatch.'
+    $other = New-RuntimeCredentials
+    $worker.Config.Env = @("HIC_WORKER_SERVICE_TOKEN=$($other.HIC_RUNTIME_TEST_WORKER_TOKEN)")
+    Expect-Error { Get-RuntimeCredentials @{ 'control-plane' = $cp; 'agent-worker' = $worker } } 'Worker credential mismatch'
+    Expect-Error { Get-RuntimeCredentials @{ 'agent-worker' = $worker } } 'requires the owned Control Plane'
+    $cp.Config.Env += "HIC_WORKER_SERVICE_TOKEN=$($issued.HIC_RUNTIME_TEST_WORKER_TOKEN)"
+    Expect-Error { Get-RuntimeCredentials @{ 'control-plane' = $cp } } 'Invalid isolated credential'
+}
+Test-Case 'Compose receives credentials only through its temporary environment and restores it on failure' {
+    $runtimeCredentials = New-RuntimeCredentials
+    $Project = 'hic-net10-0123456789ab'
+    $configPath = 'unused-offline-compose.json'
+    $previous = @{}
+    foreach ($name in $runtimeCredentials.Keys) {
+        $previous[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
+        [Environment]::SetEnvironmentVariable($name, 'inherited-sentinel', 'Process')
+    }
+    try {
+        function Invoke-Native {
+            param([string[]]$Arguments)
+            foreach ($name in $runtimeCredentials.Keys) {
+                Assert-True ([Environment]::GetEnvironmentVariable($name, 'Process') -ceq $runtimeCredentials[$name]) 'Missing child environment.'
+                Assert-True (-not ($Arguments -join ' ').Contains($runtimeCredentials[$name])) 'Credential leaked to command line.'
+            }
+            throw 'Synthetic compose failure'
+        }
+        Expect-Error { Invoke-Compose @('up', '-d', 'control-plane') } 'Synthetic compose failure'
+        foreach ($name in $runtimeCredentials.Keys) {
+            Assert-True ([Environment]::GetEnvironmentVariable($name, 'Process') -ceq 'inherited-sentinel') 'Environment was not restored.'
+        }
+        function Invoke-Native {
+            param([string[]]$Arguments)
+            foreach ($name in $runtimeCredentials.Keys) {
+                Assert-True ([Environment]::GetEnvironmentVariable($name, 'Process') -ceq $runtimeCredentials[$name]) 'Missing child environment.'
+            }
+            return 'synthetic native output must be discarded'
+        }
+        $output = @(Invoke-Compose @('up', '-d', 'control-plane'))
+        Assert-True ($output.Count -eq 0) 'Compose output must be withheld.'
+        foreach ($name in $runtimeCredentials.Keys) {
+            Assert-True ([Environment]::GetEnvironmentVariable($name, 'Process') -ceq 'inherited-sentinel') 'Environment was not restored after success.'
+        }
+    } finally {
+        foreach ($name in $previous.Keys) {
+            [Environment]::SetEnvironmentVariable($name, $previous[$name], 'Process')
+        }
+    }
+}
+Test-Case 'Generated compose configuration never stores expanded credentials' {
+    $ApiPort = 18080
+    $runtimeCredentials = New-RuntimeCredentials
+    $configuration = Get-IsolatedConfiguration
+    foreach ($value in $runtimeCredentials.Values) {
+        Assert-True (-not $configuration.Contains($value)) 'Credential persisted in generated configuration.'
+    }
+    Assert-True ($configuration.Contains('${HIC_RUNTIME_TEST_WORKER_TOKEN}') -and
+        $configuration.Contains('${HIC_RUNTIME_TEST_OPERATOR_TOKEN}')) 'Credential references were lost.'
+}
+if ($CredentialsOnly) {
+    Write-Host "Credential harness tests: $passed passed; 0 runtime operations."
+    return
 }
 
 Test-Case 'Static configuration and authoritative base extraction' {

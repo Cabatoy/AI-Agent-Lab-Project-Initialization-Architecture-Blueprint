@@ -20,7 +20,8 @@ internal static class TaskTransitionStore
 
     internal static async Task<TransitionResult> ApplyAsync(
         string connectionString, Guid id, string target, string source,
-        UpdateTaskStatusRequest? update = null, CancellationToken cancellationToken = default)
+        UpdateTaskStatusRequest? update = null, CancellationToken cancellationToken = default,
+        string? expectedStatus = null)
     {
         await using var connection = new NpgsqlConnection(connectionString);
         await connection.OpenAsync(cancellationToken);
@@ -32,7 +33,7 @@ internal static class TaskTransitionStore
         if (task is not null && target == TaskStatuses.Approved &&
             await LocalHealthRunStore.IsReservedTaskAsync(connection, transaction, id, cancellationToken))
             return new(TransitionOutcome.Conflict, "A locally authorized health task cannot enter the Agent Worker queue.");
-        var validation = Validate(current, target, update?.ExpectedStatus);
+        var validation = Validate(current, target, expectedStatus ?? update?.ExpectedStatus);
         if (validation.Outcome != TransitionOutcome.Accepted)
             return validation;
         if (target == TaskStatuses.Executing)

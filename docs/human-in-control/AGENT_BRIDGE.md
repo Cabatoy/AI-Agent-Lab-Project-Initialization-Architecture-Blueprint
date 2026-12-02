@@ -33,9 +33,9 @@ planlanmıştır. Snapshot Control Plane otoritesi veya execution ownership değ
 | Mevcut yüzey | Yeniden kullanım / sınır |
 |---|---|
 | [Control Plane](../../src/ControlPlane/Program.cs): `GET /tasks`, `GET /tasks/{id}` | Task durumu/result/attempt/timestamp projection'ı; project scope, pagination ve durable execution kimliği yok |
-| `POST /tasks`, `/tasks/{id}/approve`, `/retry`, `/status` | Mevcut tek task engine; B1 bu mutasyonları sunmaz |
+| `POST /tasks`, `/tasks/{id}/approve` (operatör oturumu), `/status` (yalnız Worker servis kimliği; `/retry` kaldırıldı) | Mevcut tek task engine; B1 bu mutasyonları sunmaz |
 | [TaskTransitionStore](../../src/ControlPlane/TaskTransitionStore.cs) | R1 row lock + transaction/audit, expected-state ve conflict; kalıcı sahiplik değil |
-| `/plans`, `/plans/generate`, `/plans/{id}/approve` | Metadata tabanlı plan iskeleti; graph/versioned human approval/replanning yok |
+| `/plans`, `/plans/generate`, `/plans/{id}/approve` | **Kaldırıldı** (PR #270); `execution_plans` tablosu korunur |
 | [Worker](../../src/AgentWorker/Program.cs) | Yalnız doğrulanmış Executing cevabıyla model; mevcut adapter isimleri aynı OpenAI-compatible client'a gider |
 | PostgreSQL task transition audit | Kaynak DB'de mevcut; public history endpoint'i yok. B1 DB erişim yetkisi otomatik kazanmaz |
 | Model output | Task `result` alanında metin; artifact registry, doğrulama kanıtı deposu ve usage telemetry yok |
@@ -180,7 +180,7 @@ Bu gösterimde operation başlıkları şema kataloğudur; wire format dört ça
 - B1: scoped read token, varsayılan deny; proje+task eşleşmesi ve artifact izinleri her çağrıda kontrol edilir. ProjectId client beyanına güvenilmez. Bugünkü API'de authentication middleware doğrulanmadı; doğrudan public expose edilmez.
 - B3+: mutasyon key kapsamı `(principal, projectId, operation, idempotencyKey)`; canonical body digest ile kalıcı kaydedilir. Aynı key/aynı içerik aynı operation sonucunu döndürür; farklı içerik `IDEMPOTENCY_CONFLICT`. Teslim kaydı task engine değildir.
 - Dispatch belirsizse başarılı/başarısız uydurulmaz; request ID ile read/reconciliation gerekir. R1 `409` tek başına “benim isteğim commit oldu” kanıtı değildir. Dual-write boşluğu A4'ten önce otomatik retry ile gizlenmez.
-- İnsan onayı server-side principal, scope digest, task/plan sürümü, expiry, budget ve eyleme bağlanır. Propose, approve, execute, merge ve production deploy ayrı yetkilerdir. Read-only token approve/retry/status endpoint'lerine erişemez.
+- İnsan onayı server-side principal, scope digest, task/plan sürümü, expiry, budget ve eyleme bağlanır. Propose, approve, execute, merge ve production deploy ayrı yetkilerdir. Read-only token approve/status endpoint'lerine erişemez; Worker servis kimliği yalnız status için geçerlidir.
 - Audit: correlation/request ID, doğrulanmış principal ve agent beyanı, operation/project/task/execution, source revision, karar/policy/approvalRef, sonuç/hata kodu, UTC zaman ve redacted digest. Sır/prompt/ham log ve chain-of-thought tutulmaz.
 - Hata şekli: `{ "code": "STATE_CONFLICT", "retryable": false, "outcome": "rejected", "message": "Safe summary" }`. Kodlar: `INVALID_REQUEST`, `UNSUPPORTED_VERSION`, `UNAUTHORIZED`, `FORBIDDEN`, `NOT_FOUND`, `STATE_CONFLICT`, `IDEMPOTENCY_CONFLICT`, `APPROVAL_REQUIRED`, `CAPABILITY_UNAVAILABLE`, `RATE_LIMITED`, `DEPENDENCY_UNAVAILABLE`, `OUTCOME_UNKNOWN`.
 - HTTP adapter önerisi: sırasıyla validation 400, auth 401/403, hidden/missing resource 404, conflict 409, capability 501, rate limit 429, dependency 503. Approval bekleyen kabul edilmiş request 202'dir; execution kabulü değildir. Başka transport aynı hata kodlarını korur.
