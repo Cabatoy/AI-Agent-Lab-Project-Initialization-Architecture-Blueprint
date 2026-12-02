@@ -54,8 +54,11 @@ new token. Completed tasks are terminal. Blocked tasks require explicit recovery
 with a fresh token and a recorded evidence reference.
 
 The SQLite reference does not decide who may recover a task. Its
-`evidence_reference` is only an audit string, and a repeated event id with a
-different payload is still a known follow-up on that reference. The shared
+`evidence_reference` is only an audit string. The same event id with the same
+canonical payload and issue is an idempotent no-op. The same event id with a
+different payload or issue raises `EventConflict`, the offline equivalent of
+HTTP 409, and does not change the stored event. Lease identifiers and fencing
+material stay out of that reference's error text. The shared
 HTTPS service in `tools/portable-dev/shared/` is the authorization boundary:
 mutual TLS identifies the principal, issue scope limits the task, and
 `recoverBlocked: true` is required before `POST /v1/tasks/{issue}/recover`.
@@ -105,12 +108,46 @@ Kod değişikliği `de585de9d313a005563c0b4d478695fe9faace00` üzerindedir.
 20 test, `OK`. `python3 -m py_compile tools/portable-dev/coordination.py tests/portable_dev_coordination_tests.py`
 ve `git diff --check` geçti.
 
-#248 başı `9a4093c15068194380fe85621c85bcaa49abd85a`, `git merge-tree` ile bu
-dalın üzerine metin çatışması olmadan oturur. Birleşik ağaçta
-`python3 -m unittest tests.shared_coordination_tests tests.portability_contract_tests tests.portable_dev_coordination_tests`
-41 test, `OK`. `tests.shared_coordination_integration_tests` DSN olmadığı için
-6 test atladı; atlanan test başarı sayılmaz ve bu kontrol için veritabanı
-açılmadı. #248'in continuity paragrafındaki "different payload is still a
-known follow-up" cümlesi birleşmede durur ve bu düzeltmeden sonra eskidir.
-Aynı eski takip cümlesi `tools/portable-dev/shared/README.md` içindedir.
-#248 dalına yazılmadı.
+#248 başı `9a4093c15068194380fe85621c85bcaa49abd85a` iken `git merge-tree`
+metin çatışması göstermiyordu. Bu dal, `9fa3ad9` başını force-push olmadan
+merge etti. Yukarıdaki "known follow-up" cümlesi o birleşmede düzeltildi.
+`tools/portable-dev/shared/README.md` içindeki açık takip cümlesi de
+düzeltildi. #249'un dalına yazılmadı.
+
+## Sahip araçları — sağlayıcıdan bağımsız çalışma, 2026-12-02
+
+Bu bölüm süreç rehberidir. Ürün bağımlılığı, ücretli abonelik veya runtime
+izni değildir. Control Plane, Worker, AgentBridge ve mevcut onay kapıları
+aynen durur. Ek API harcaması veya yeni ücretli abonelik varsayılmaz.
+
+Sahip GitHub Copilot Cloud Agent, Cursor Agent ve VS Code Agent ile
+çalışmıştır. Bu isimler zorunlu sağlayıcı listesi değildir. Sağlayıcı erişim,
+maliyet ve işe uygunlukla seçilir.
+
+- Ajana iş verirken issue veya PR numarası, kapsam, kabul ölçütü ve beklenen
+  doğrulama çıktısı yazılır.
+- İş zaten bir ajandaysa yeni talimat o işin PR'ı üzerinden gider. Aynı iş için
+  ikinci bir dal açılmaz.
+- Bitirmeden önce doğrula: testi çalıştır, komutu ve sonucu yaz. Atlanan test
+  doğrulanmış sayılmaz.
+- Hatayı sistematik ayıkla: yeniden üret, hipotezi sın, düzeltmeden sonra aynı
+  kontrolü tekrar çalıştır.
+- Geniş değişiklikten önce kısa plan yaz ve ayrı dal veya worktree kullan.
+- Merge öncesi diff'i ve aynı başın CI sonucunu incele. Eksik veya başarısız
+  kontrol başarı değildir.
+- Hareket etmeden önce yeteneği doğrula: GitHub okuma, test çalıştırma, ajan
+  atama ve merge. Raporda PR bağlantısı, commit, CI ve test çıktısı bulunur.
+- ChatGPT Sites tanıtım sitesi prototipidir. Görüntü üretimi ve YouTube
+  araçları HIC'ten ayrıdır. Üçü de ürün bağımlılığı değildir.
+- Faz kararı: ilk gerçek demo ücretsiz barındırılan bir API sağlayıcısı
+  kullanır. Yerel veya self-hosted sağlayıcılar faz 2'dir. Bu karar ürün
+  çalışma zamanını açmaz ve sessiz ücretli fallback kurmaz.
+
+Bu birleşmenin yerel doğrulaması ayrılmış veritabanındadır. Offline komut
+`python3 -m unittest tests.shared_coordination_tests tests.portability_contract_tests tests.portable_dev_coordination_tests`:
+41 test, 1.736 saniye, `OK`. PostgreSQL komutu
+`bash tools/portable-dev/shared/disposable_postgres.sh start`, ardından
+`bash tools/portable-dev/shared/disposable_postgres.sh test`, ardından `stop`.
+Konteyner `postgres:16-alpine`, `127.0.0.1:54331`, veritabanı `hic_coord_test_ci`,
+`sslmode=verify-full`. `tests.shared_coordination_integration_tests`: 6 test,
+4.212 saniye, `OK`. Atlanan test yoktur. Konteyner komut sonunda silindi.

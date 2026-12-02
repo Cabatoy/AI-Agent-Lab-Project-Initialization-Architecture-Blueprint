@@ -122,11 +122,15 @@ Yerel kanıt, üretim veya paylaşılan bir veritabanına bağlanmadan alındı:
   döndü, ardından bir claim kabul etti ve aktif claim'i okudu. Logda parola
   veya lease değeri yoktu.
 
-#247'deki bilinen `record_event` davranışı bu servisin kodunda yoktur.
-`coordination.py` aynı event id'yi farklı payload ile sessiz tekrar sayar ve
-hata metnine lease kimliği yazabilir. HTTPS servisi request özetini karşılaştırır,
-farklı gövdede `409` verir ve lease değerini hata metnine koymaz. Düzeltme
-#247 dalında ayrı bir takip olarak kalır.
+`9fa3ad9` bu dala merge edildikten sonra offline suite 41 test, 1.736 saniye,
+`OK` verdi. `disposable_postgres.sh` ile `hic_coord_test_ci` üzerinde
+entegrasyon 6 test, 4.212 saniye, `OK` verdi; atlanan test yoktur.
+
+#247 başı `9fa3ad9`, force-push olmadan bu dala merge edildi. SQLite
+referansında aynı event id ve aynı kanonik payload idempotenttir. Farklı
+payload veya issue `EventConflict` yükseltir; bu, HTTP 409 karşılığıdır ve
+saklanan satırı değiştirmez. Lease kimliği ve fencing özeti o referansın hata
+metninde de yoktur. HTTPS servisi aynı sınırı request özetiyle uygular.
 
 #249 (`cursor/cold-start-handover-mock-2061`, `b7a5fb2`) yeniden yazılmamalı
 ve bu dala kopyalanmamalıdır. Dosyaları çakışmaz: `cold_start_mock.py`,
@@ -152,8 +156,21 @@ Mock fixture'ları bu API'ye şöyle oturur:
 - `unconfirmed-branch-rules`: dal kuralı bilinmiyorsa mock, claim, heartbeat,
   handover ve recover çağrısından önce durur. Serviste bu alan yoktur.
 
-Sıradaki P0 işi, #247 dalında `record_event` tekrarını ve lease kimliğinin
-hata metninden çıkarılmasını düzeltmektir. Ondan sonra yığın rebase edilir ve
-#249 bu dalın üzerine oturtulur. Canlı GitHub üzerinde taze bir okuma provası
-ve sahibin portability onayı bundan sonradır. #229 ve RunWithHIC bu kapsama
-girmedi. Üretim veritabanı ve Developer Relay kullanılmadı.
+#247'deki event çakışması düzeltmesi bu dala alındı. Sıradaki iş, #249'u bu
+dalın üzerine oturtmak, sonra canlı GitHub üzerinde salt okunur bir devir
+provası ve sahibin portability onayıdır. #229 ve RunWithHIC bu kapsama girmedi.
+Üretim veritabanı ve Developer Relay kullanılmadı.
+
+## Sahip araçları
+
+Süreç rehberi `docs-md/development-continuity.md` içindeki "Sahip araçları"
+bölümündedir. Kısa hali: iş verirken issue veya PR, kapsam, kabul ölçütü ve
+beklenen test çıktısı yazılır; süren işin talimatı kendi PR'ından gider.
+Sağlayıcı erişim, maliyet ve uygunlukla seçilir. Ek ücretli abonelik veya API
+harcaması varsayılmaz. Test çalışmadan iş bitmiş sayılmaz ve atlanan test
+kanıt değildir. Hata yeniden üretilir, hipotez sınanır, aynı kontrol düzeltme
+sonrası tekrarlanır. Geniş değişiklik ayrı dalda ve kısa planla yapılır. Merge
+öncesi diff ve aynı başın CI sonucu incelenir. Raporda PR, commit, CI ve test
+çıktısı bulunur. ChatGPT Sites, görüntü üretimi ve YouTube araçları HIC
+bağımlılığı değildir. İlk gerçek demo ücretsiz barındırılan bir API
+sağlayıcısıdır; yerel veya self-hosted sağlayıcılar faz 2'dir.
