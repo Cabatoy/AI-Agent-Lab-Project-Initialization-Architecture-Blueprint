@@ -420,10 +420,22 @@ app.MapGet("/tasks/{id:guid}", async (Guid id) =>
     .Produces<AgentTask>(StatusCodes.Status200OK)
     .Produces(StatusCodes.Status404NotFound);
 
-app.MapPost("/tasks/{id:guid}/approve", async (Guid id, CancellationToken cancellationToken) =>
+app.MapPost("/tasks/{id:guid}/approve", async (Guid id, HttpContext httpContext, CancellationToken cancellationToken) =>
 {
+    if (localOperatorSessions is null)
+    {
+        return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+    }
+
+    var actorId = localOperatorSessions.Authenticate(httpContext.Request.Headers.Authorization);
+    if (actorId is null)
+    {
+        return Results.StatusCode(StatusCodes.Status401Unauthorized);
+    }
+
     var transition = await TaskTransitionStore.ApplyAsync(
-        postgresConnectionString, id, TaskStatuses.Approved, "ApproveTask", cancellationToken: cancellationToken);
+        postgresConnectionString, id, TaskStatuses.Approved, "ApproveTask",
+        cancellationToken: cancellationToken, expectedStatus: TaskStatuses.Draft);
     if (transition.Outcome != TransitionOutcome.Accepted)
         return TransitionError(transition);
 
@@ -433,14 +445,21 @@ app.MapPost("/tasks/{id:guid}/approve", async (Guid id, CancellationToken cancel
 })
     .WithName("ApproveTask")
     .WithSummary("Approve a task")
-    .WithDescription("Approves a Draft task and places it on the worker queue.")
+    .WithDescription("Approves a Draft task and places it on the worker queue. Requires Bearer token authorization.")
     .Produces(StatusCodes.Status200OK)
     .Produces(StatusCodes.Status400BadRequest)
     .Produces(StatusCodes.Status409Conflict)
-    .Produces(StatusCodes.Status404NotFound);
+    .Produces(StatusCodes.Status404NotFound)
+    .Produces(StatusCodes.Status401Unauthorized)
+    .Produces(StatusCodes.Status503ServiceUnavailable);
 
-app.MapPost("/tasks/{id:guid}/retry", async (Guid id, CancellationToken cancellationToken) =>
+app.MapPost("/tasks/{id:guid}/retry", async (Guid id, HttpContext httpContext, CancellationToken cancellationToken) =>
 {
+    if (localOperatorSessions is null)
+        return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+    if (localOperatorSessions.Authenticate(httpContext.Request.Headers.Authorization) is null)
+        return Results.StatusCode(StatusCodes.Status401Unauthorized);
+
     var transition = await TaskTransitionStore.ApplyAsync(
         postgresConnectionString, id, TaskStatuses.Retrying, "RetryTask", cancellationToken: cancellationToken);
     if (transition.Outcome != TransitionOutcome.Accepted)
@@ -452,14 +471,21 @@ app.MapPost("/tasks/{id:guid}/retry", async (Guid id, CancellationToken cancella
 })
     .WithName("RetryTask")
     .WithSummary("Retry a failed task")
-    .WithDescription("Moves a Failed task back to the worker queue.")
+    .WithDescription("Moves a Failed task back to the worker queue. Requires an operator session.")
     .Produces(StatusCodes.Status200OK)
     .Produces(StatusCodes.Status400BadRequest)
     .Produces(StatusCodes.Status409Conflict)
-    .Produces(StatusCodes.Status404NotFound);
+    .Produces(StatusCodes.Status404NotFound)
+    .Produces(StatusCodes.Status401Unauthorized)
+    .Produces(StatusCodes.Status503ServiceUnavailable);
 
-app.MapPost("/tasks/{id:guid}/status", async (Guid id, UpdateTaskStatusRequest request, CancellationToken cancellationToken) =>
+app.MapPost("/tasks/{id:guid}/status", async (Guid id, UpdateTaskStatusRequest request, HttpContext httpContext, CancellationToken cancellationToken) =>
 {
+    if (localOperatorSessions is null)
+        return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+    if (localOperatorSessions.Authenticate(httpContext.Request.Headers.Authorization) is null)
+        return Results.StatusCode(StatusCodes.Status401Unauthorized);
+
     if (!TaskStatusTransitions.IsKnownStatus(request.Status))
     {
         return Results.BadRequest(new { error = "Unsupported status." });
@@ -474,11 +500,13 @@ app.MapPost("/tasks/{id:guid}/status", async (Guid id, UpdateTaskStatusRequest r
 })
     .WithName("UpdateTaskStatus")
     .WithSummary("Update task status")
-    .WithDescription("Updates a task's status, attempt count, result, and error details.")
+    .WithDescription("Updates a task's status, attempt count, result, and error details. Requires an operator session.")
     .Produces(StatusCodes.Status200OK)
     .Produces(StatusCodes.Status400BadRequest)
     .Produces(StatusCodes.Status409Conflict)
-    .Produces(StatusCodes.Status404NotFound);
+    .Produces(StatusCodes.Status404NotFound)
+    .Produces(StatusCodes.Status401Unauthorized)
+    .Produces(StatusCodes.Status503ServiceUnavailable);
 
 app.MapPost("/tasks/{id:guid}/executions/claim", async (Guid id, ClaimExecutionRequest request, CancellationToken cancellationToken) =>
 {
@@ -507,8 +535,13 @@ static IResult TransitionError(TransitionResult transition) => transition.Outcom
     _ => throw new InvalidOperationException("Expected a rejected transition.")
 };
 
-app.MapGet("/plans", async () =>
+app.MapGet("/plans", async (HttpContext httpContext) =>
 {
+    if (localOperatorSessions is null)
+        return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+    if (localOperatorSessions.Authenticate(httpContext.Request.Headers.Authorization) is null)
+        return Results.StatusCode(StatusCodes.Status401Unauthorized);
+
     await using var connection = new NpgsqlConnection(postgresConnectionString);
     var plans = await connection.QueryAsync<ExecutionPlan>(@"
         select id,
@@ -526,11 +559,18 @@ app.MapGet("/plans", async () =>
 })
     .WithName("ListPlans")
     .WithSummary("List plans")
-    .WithDescription("Returns execution plans ordered by creation time, newest first.")
-    .Produces<IEnumerable<ExecutionPlan>>(StatusCodes.Status200OK);
+    .WithDescription("Returns execution plans ordered by creation time, newest first. Requires an operator session.")
+    .Produces<IEnumerable<ExecutionPlan>>(StatusCodes.Status200OK)
+    .Produces(StatusCodes.Status401Unauthorized)
+    .Produces(StatusCodes.Status503ServiceUnavailable);
 
-app.MapPost("/plans/generate", async (GeneratePlanRequest request) =>
+app.MapPost("/plans/generate", async (GeneratePlanRequest request, HttpContext httpContext) =>
 {
+    if (localOperatorSessions is null)
+        return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+    if (localOperatorSessions.Authenticate(httpContext.Request.Headers.Authorization) is null)
+        return Results.StatusCode(StatusCodes.Status401Unauthorized);
+
     if (string.IsNullOrWhiteSpace(request.RequestTitle))
     {
         return Results.BadRequest(new { error = "RequestTitle is required." });
@@ -558,12 +598,19 @@ app.MapPost("/plans/generate", async (GeneratePlanRequest request) =>
 })
     .WithName("GeneratePlan")
     .WithSummary("Generate a plan skeleton")
-    .WithDescription("Creates a proposed execution plan from request metadata.")
+    .WithDescription("Creates a proposed execution plan from request metadata. Requires an operator session.")
     .Produces<ExecutionPlan>(StatusCodes.Status201Created)
-    .Produces(StatusCodes.Status400BadRequest);
+    .Produces(StatusCodes.Status400BadRequest)
+    .Produces(StatusCodes.Status401Unauthorized)
+    .Produces(StatusCodes.Status503ServiceUnavailable);
 
-app.MapPost("/plans/{id:guid}/approve", async (Guid id) =>
+app.MapPost("/plans/{id:guid}/approve", async (Guid id, HttpContext httpContext) =>
 {
+    if (localOperatorSessions is null)
+        return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+    if (localOperatorSessions.Authenticate(httpContext.Request.Headers.Authorization) is null)
+        return Results.StatusCode(StatusCodes.Status401Unauthorized);
+
     await using var connection = new NpgsqlConnection(postgresConnectionString);
 
     var currentStatus = await connection.QuerySingleOrDefaultAsync<string>(
@@ -591,10 +638,12 @@ app.MapPost("/plans/{id:guid}/approve", async (Guid id) =>
 })
     .WithName("ApprovePlan")
     .WithSummary("Approve a proposed plan")
-    .WithDescription("Approves a plan generated by /plans/generate.")
+    .WithDescription("Approves a plan generated by /plans/generate. Requires an operator session.")
     .Produces(StatusCodes.Status200OK)
     .Produces(StatusCodes.Status400BadRequest)
-    .Produces(StatusCodes.Status404NotFound);
+    .Produces(StatusCodes.Status404NotFound)
+    .Produces(StatusCodes.Status401Unauthorized)
+    .Produces(StatusCodes.Status503ServiceUnavailable);
 
 app.Run();
 

@@ -616,11 +616,15 @@ function Wait-ControlPlane {
 function Invoke-SmokeTest {
     param([string]$BaseUrl)
 
+    if ($env:HIC_OPERATOR_SESSION_TOKEN -notmatch '^[A-Za-z0-9+/]{43}=$') {
+        throw 'Smoke testi için haricî HIC_OPERATOR_SESSION_TOKEN operatör oturumu gereklidir.'
+    }
+    $operatorHeaders = @{ Authorization = ('Bearer ' + $env:HIC_OPERATOR_SESSION_TOKEN) }
     $payload = @{ title = 'LLM bootstrap smoke test'; description = 'kisa bir uygulama plani uret' }
     $task = Invoke-RestMethod -Method Post -Uri "$BaseUrl/tasks" -ContentType 'application/json' -Body ($payload | ConvertTo-Json)
     $taskId = $task.id
 
-    $null = Invoke-RestMethod -Method Post -Uri "$BaseUrl/tasks/$taskId/approve"
+    $null = Invoke-RestMethod -Method Post -Uri "$BaseUrl/tasks/$taskId/approve" -Headers $operatorHeaders
 
     for ($i = 1; $i -le 20; $i++) {
         Start-Sleep -Seconds 2

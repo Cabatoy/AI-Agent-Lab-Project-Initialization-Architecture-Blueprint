@@ -159,13 +159,20 @@ jobs:
             -c 'CREATE ROLE hic_r1_test_runner LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE;' \
             -c 'CREATE DATABASE hic_r1_tests OWNER hic_r1_test_runner;' \
             -c "COMMENT ON DATABASE hic_r1_tests IS 'HIC:R1:dedicated-integration:v1';"
+      - name: Start disposable Redis for operator HTTP approval tests
+        run: |
+          docker run -d --rm --name hic268-ci-redis --publish 127.0.0.1:26379:6379 \
+            redis:7-alpine redis-server --save "" --appendonly no
       - name: Verify API and product migration tests with real isolated PostgreSQL
         env:
           HIC_R1_TEST_POSTGRES: 'Host=127.0.0.1;Port=25444;Database=hic_r1_tests;Username=hic_r1_test_runner'
+          HIC_R1_TEST_REDIS: '127.0.0.1:26379'
         run: dotnet test tests/ControlPlane.Api.Tests/ControlPlane.Api.Tests.csproj -c Release
       - name: Stop only disposable test PostgreSQL
         if: always()
-        run: docker stop hic41-ci-pg
+        run: |
+          docker stop hic41-ci-pg
+          if docker inspect hic268-ci-redis >/dev/null 2>&1; then docker stop hic268-ci-redis; fi
 
   control-plane:
     runs-on: ubuntu-latest

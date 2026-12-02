@@ -19,6 +19,7 @@ internal sealed class Worker : BackgroundService
 {
     private readonly ILogger<Worker> _logger;
     private readonly string _controlPlaneUrl;
+    private readonly string? _operatorSessionToken;
     private readonly string _redisConnectionString;
     private readonly string _queueKey;
     private readonly string _deadLetterQueueKey;
@@ -38,10 +39,12 @@ internal sealed class Worker : BackgroundService
         IModelClient? modelClient,
         PersonalJobWorker? personalJobs,
         ModelOptions? modelOptions,
-        string? controlPlaneUrl)
+        string? controlPlaneUrl,
+        string? operatorSessionToken = null)
     {
         _logger = logger;
         _controlPlaneUrl = (controlPlaneUrl ?? Environment.GetEnvironmentVariable("CONTROL_PLANE_URL") ?? "http://localhost:8080").TrimEnd('/');
+        _operatorSessionToken = operatorSessionToken ?? Environment.GetEnvironmentVariable("HIC_OPERATOR_SESSION_TOKEN");
         _redisConnectionString = Environment.GetEnvironmentVariable("ConnectionStrings__Redis") ?? "localhost:6379";
         _queueKey = Environment.GetEnvironmentVariable("TASK_QUEUE_KEY") ?? "agentlab:task-queue";
         _deadLetterQueueKey = Environment.GetEnvironmentVariable("TASK_DEAD_LETTER_QUEUE_KEY") ?? "agentlab:task-queue:dead-letter";
@@ -345,7 +348,13 @@ internal sealed class Worker : BackgroundService
                 }, new JsonSerializerOptions(JsonSerializerDefaults.Web));
 
                 using var content = new StringContent(payload, Encoding.UTF8, "application/json");
-                using var response = await http.PostAsync($"{_controlPlaneUrl}/tasks/{taskId}/status", content, cancellationToken);
+                using var request = new HttpRequestMessage(HttpMethod.Post, $"{_controlPlaneUrl}/tasks/{taskId}/status")
+                {
+                    Content = content
+                };
+                if (!string.IsNullOrWhiteSpace(_operatorSessionToken))
+                    request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _operatorSessionToken);
+                using var response = await http.SendAsync(request, cancellationToken);
 
                 if (response.IsSuccessStatusCode)
                 {

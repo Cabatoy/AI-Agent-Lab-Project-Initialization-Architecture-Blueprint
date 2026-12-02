@@ -29,6 +29,8 @@ services:
       ASPNETCORE_ENVIRONMENT: Development
       ASPNETCORE_URLS: http://+:8080
       HIC_AUTH_TRUSTED_ORIGIN: ${HIC_AUTH_TRUSTED_ORIGIN:-http://127.0.0.1:19482}
+      HIC_LOCAL_OPERATOR_TOKEN: ${HIC_LOCAL_OPERATOR_TOKEN:-}
+      HIC_LOCAL_OPERATOR_ID: ${HIC_LOCAL_OPERATOR_ID:-}
       ConnectionStrings__Postgres: Host=postgres;Port=5432;Database=agentlab;Username=agentlab;Password=agentlab
       ConnectionStrings__Redis: redis:6379
     ports:
@@ -51,6 +53,7 @@ services:
       CONTROL_PLANE_URL: http://control-plane:8080
       ConnectionStrings__Redis: redis:6379
       TASK_QUEUE_KEY: agentlab:task-queue
+      HIC_OPERATOR_SESSION_TOKEN: ${HIC_OPERATOR_SESSION_TOKEN:-}
       MODEL_PROVIDER: ${MODEL_PROVIDER:-disabled}
       MODEL_ENDPOINT: ${MODEL_ENDPOINT:-}
       MODEL_NAME: ${MODEL_NAME:-}

@@ -573,7 +573,15 @@ if ($Action -eq 'worker') {
     Assert-True ($task.status -eq 'Draft') 'Worker validation requires the recorded Draft task; no automatic retry or cleanup.'
     Assert-True (-not $containers.ContainsKey('agent-worker') -or -not $containers['agent-worker'].State.Running) 'Worker must be stopped before queue assertion.'
     Assert-True ((Get-QueueLength 'agentlab:task-queue') -eq 0 -and (Get-QueueLength 'agentlab:task-queue:dead-letter') -eq 0) 'Unexpected queue data.'
-    $approval = Invoke-Api "/tasks/$id/approve" 'Post'
+    Assert-True ($env:HIC_OPERATOR_SESSION_TOKEN -match '^[A-Za-z0-9+/]{43}=$') 'Haricî HIC_OPERATOR_SESSION_TOKEN operatör oturumu gereklidir.'
+    Assert-ApiBinding
+    try {
+        $approvalResponse = Invoke-WebRequest -Uri "http://127.0.0.1:$ApiPort/tasks/$id/approve" -Method Post -TimeoutSec 5 -UseBasicParsing `
+            -Headers @{ Authorization = ('Bearer ' + $env:HIC_OPERATOR_SESSION_TOKEN) }
+        Assert-True ([int]$approvalResponse.StatusCode -eq 200) 'Unexpected HTTP status.'
+        $approval = $approvalResponse.Content | ConvertFrom-Json
+    }
+    catch { throw 'Isolated task approval failed (response withheld).' }
     Assert-True ($approval.status -eq 'Approved' -and (Get-QueueLength 'agentlab:task-queue') -eq 1) 'Task approval or queue dispatch failed.'
     $queued = (Invoke-Native @('exec', (Get-ContainerId 'redis'), 'redis-cli', 'LINDEX', 'agentlab:task-queue', '0')).Trim()
     Assert-True ($queued -eq $id) 'Queued task ID mismatch.'
