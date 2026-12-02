@@ -13,12 +13,23 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace ControlPlane.Api.Tests;
 
 public class PersonalJobRunTests
 {
+    [Fact]
+    public void OperatorKeyQuota_DefaultsToFiveDailyJobs()
+    {
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>()).Build();
+
+        Assert.Equal(5, OperatorKeyQuotaSettings.GetDailyLimit(configuration));
+        configuration["ProviderQuota:DailyOperatorKeyJobLimit"] = "2";
+        Assert.Equal(2, OperatorKeyQuotaSettings.GetDailyLimit(configuration));
+    }
+
     [Fact]
     public void Catalog_ShowsHostedChoicesAndKeepsLocalProvidersUnselectable()
     {
@@ -221,6 +232,7 @@ public class PersonalJobRunTests
                 var missing = await ownerClient.PostAsJsonAsync($"/personal/tasks/{taskId}/runs", new { providerId = "" });
                 Assert.Equal(HttpStatusCode.BadRequest, missing.StatusCode);
                 Assert.Contains("provider-required", await missing.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+                await db.ExecuteAsync(OperatorKeyQuotaSchema.MigrationSql);
 
                 var created = await ownerClient.PostAsJsonAsync($"/personal/tasks/{taskId}/runs", new { providerId = "offline-mock" });
                 Assert.Equal(HttpStatusCode.Created, created.StatusCode);
@@ -270,6 +282,7 @@ public class PersonalJobRunTests
             }
             finally
             {
+                await db.ExecuteAsync("drop table if exists hic_operator_key_daily_usage restrict;");
                 await db.ExecuteAsync("drop table if exists hic_personal_task_runs restrict;");
                 await db.ExecuteAsync("drop table if exists hic_personal_tasks restrict;");
                 await db.ExecuteAsync("drop table if exists hic_user_sessions restrict;");
@@ -292,6 +305,7 @@ public class PersonalJobRunTests
                 await db.ExecuteAsync(HicUserSessionSchema.MigrationSql);
                 await db.ExecuteAsync(PersonalTaskSchema.MigrationSql);
                 await db.ExecuteAsync(PersonalJobSchema.MigrationSql);
+                await db.ExecuteAsync(OperatorKeyQuotaSchema.MigrationSql);
                 var owner = Assert.IsType<UserIdentity>((await UserIdentityStore.CreateAsync(cs, "alice@example.test", "alice")).Identity);
                 var taskId = Guid.NewGuid();
                 await db.ExecuteAsync("""
@@ -399,6 +413,7 @@ public class PersonalJobRunTests
             }
             finally
             {
+                await db.ExecuteAsync("drop table if exists hic_operator_key_daily_usage restrict;");
                 await db.ExecuteAsync("drop table if exists hic_personal_task_runs restrict;");
                 await db.ExecuteAsync("drop table if exists hic_personal_tasks restrict;");
                 await db.ExecuteAsync("drop table if exists hic_user_sessions restrict;");
@@ -407,7 +422,88 @@ public class PersonalJobRunTests
         });
     }
 
-    private static async Task<WebApplication> StartApp(string connectionString, HicUserSessionStore sessions, IJobProviderClient client, IPersonalJobQueue? queue = null, List<string>? logs = null)
+    [PostgresFact]
+    public async Task OperatorKeyQuota_RejectsAtLimitAndIsolatesAccountsAndUtcDays()
+    {
+        await TaskTransitionPostgresTests.WithDatabase(async (cs, db, _) =>
+        {
+            try
+            {
+                await db.ExecuteAsync(UserIdentitySchema.MigrationSql);
+                await db.ExecuteAsync(HicUserSessionSchema.MigrationSql);
+                await db.ExecuteAsync(PersonalTaskSchema.MigrationSql);
+                await db.ExecuteAsync(PersonalJobSchema.MigrationSql);
+                await db.ExecuteAsync(OperatorKeyQuotaSchema.MigrationSql);
+                var owner = Assert.IsType<UserIdentity>((await UserIdentityStore.CreateAsync(cs, "alice@example.test", "alice")).Identity);
+                var other = Assert.IsType<UserIdentity>((await UserIdentityStore.CreateAsync(cs, "bob@example.test", "bob")).Identity);
+                var ownerTaskId = Guid.NewGuid();
+                var otherTaskId = Guid.NewGuid();
+                await db.ExecuteAsync("""
+                    insert into hic_personal_tasks (id, owner_user_id, title, description, created_at_utc)
+                    values (@ownerTaskId, @ownerId, 'Owner task', '', now()),
+                           (@otherTaskId, @otherId, 'Other task', '', now());
+                    """, new { ownerTaskId, ownerId = owner.Id, otherTaskId, otherId = other.Id });
+                var sessions = new HicUserSessionStore(cs);
+                var ownerSession = Guid.NewGuid();
+                var otherSession = Guid.NewGuid();
+                await sessions.CreateAsync(ownerSession, owner.Id, DateTime.UtcNow.AddMinutes(10));
+                await sessions.CreateAsync(otherSession, other.Id, DateTime.UtcNow.AddMinutes(10));
+                var queue = new MemoryQueue();
+                using var handler = new StubHandler((request, _) =>
+                {
+                    Assert.Equal("synthetic-user-key", request.Headers.Authorization?.Parameter);
+                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent("{\"choices\":[{\"message\":{\"content\":\"user-key-result\"}}]}", Encoding.UTF8, "application/json")
+                    });
+                });
+                await using var app = await StartApp(cs, sessions, new JobProviderClient(handler), queue, dailyOperatorKeyJobLimit: 2);
+                using var ownerClient = await SignIn(app, owner.Id, ownerSession);
+                using var otherClient = await SignIn(app, other.Id, otherSession);
+
+                var first = await ownerClient.PostAsJsonAsync($"/personal/tasks/{ownerTaskId}/runs", new { providerId = "groq" });
+                Assert.Equal(HttpStatusCode.Created, first.StatusCode);
+                var second = await ownerClient.PostAsJsonAsync($"/personal/tasks/{ownerTaskId}/runs", new { providerId = "groq" });
+                Assert.Equal(HttpStatusCode.Created, second.StatusCode);
+                Assert.Equal(2, queue.Payloads.Count);
+
+                var atLimit = await ownerClient.PostAsJsonAsync($"/personal/tasks/{ownerTaskId}/runs", new { providerId = "groq" });
+                Assert.Equal(HttpStatusCode.TooManyRequests, atLimit.StatusCode);
+                Assert.Equal("provider-quota-exceeded", (await atLimit.Content.ReadFromJsonAsync<QuotaError>())!.Error);
+                Assert.Equal(2, queue.Payloads.Count);
+
+                var userKeyRun = await ownerClient.PostAsJsonAsync($"/personal/tasks/{ownerTaskId}/runs",
+                    new { providerId = "groq", apiKey = "synthetic-user-key" });
+                Assert.Equal(HttpStatusCode.Created, userKeyRun.StatusCode);
+                Assert.Equal(2, queue.Payloads.Count);
+
+                var otherAccount = await otherClient.PostAsJsonAsync($"/personal/tasks/{otherTaskId}/runs", new { providerId = "groq" });
+                Assert.Equal(HttpStatusCode.Created, otherAccount.StatusCode);
+                Assert.Equal(3, queue.Payloads.Count);
+
+                var quota = new SqlOperatorKeyQuotaStore(cs);
+                var yesterday = new DateOnly(2026, 12, 1);
+                Assert.True(await quota.TryConsumeAsync(owner.Id, yesterday, 2, CancellationToken.None));
+                Assert.True(await quota.TryConsumeAsync(owner.Id, yesterday, 2, CancellationToken.None));
+                Assert.False(await quota.TryConsumeAsync(owner.Id, yesterday, 2, CancellationToken.None));
+                Assert.True(await quota.TryConsumeAsync(other.Id, yesterday, 2, CancellationToken.None));
+                Assert.True(await quota.TryConsumeAsync(owner.Id, yesterday.AddDays(1), 2, CancellationToken.None));
+            }
+            finally
+            {
+                await db.ExecuteAsync("drop table if exists hic_operator_key_daily_usage restrict;");
+                await db.ExecuteAsync("drop table if exists hic_personal_task_runs restrict;");
+                await db.ExecuteAsync("drop table if exists hic_personal_tasks restrict;");
+                await db.ExecuteAsync("drop table if exists hic_user_sessions restrict;");
+                await db.ExecuteAsync("drop table if exists user_identities restrict;");
+            }
+        });
+    }
+
+    private sealed record QuotaError(string Error);
+
+    private static async Task<WebApplication> StartApp(string connectionString, HicUserSessionStore sessions, IJobProviderClient client,
+        IPersonalJobQueue? queue = null, List<string>? logs = null, int dailyOperatorKeyJobLimit = 5)
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
@@ -449,7 +545,7 @@ public class PersonalJobRunTests
         });
         app.MapGet("/csrf", (HttpContext context, IAntiforgery antiforgery) =>
             Results.Ok(new { token = antiforgery.GetAndStoreTokens(context).RequestToken }));
-        PersonalJobEndpoints.Map(app, connectionString, "https://hic.example.test", client, queue);
+        PersonalJobEndpoints.Map(app, connectionString, "https://hic.example.test", client, queue, dailyOperatorKeyJobLimit);
         await app.StartAsync();
         return app;
     }

@@ -96,9 +96,11 @@ internal sealed class SqlPersonalJobStore : IPersonalJobStore
 
 internal static class PersonalJobEndpoints
 {
-    internal static void Map(WebApplication app, string connectionString, string? trustedOrigin, IJobProviderClient? client = null, IPersonalJobQueue? queue = null)
+    internal static void Map(WebApplication app, string connectionString, string? trustedOrigin, IJobProviderClient? client = null,
+        IPersonalJobQueue? queue = null, int dailyOperatorKeyJobLimit = OperatorKeyQuotaSettings.DefaultDailyLimit)
     {
         var store = new SqlPersonalJobStore(connectionString);
+        var quotaStore = new SqlOperatorKeyQuotaStore(connectionString);
         var runner = new PersonalJobRunner(client ?? new JobProviderClient());
         var group = app.MapGroup("/personal").RequireAuthorization("HicUser");
         group.AddEndpointFilter(async (context, next) =>
@@ -164,7 +166,11 @@ internal static class PersonalJobEndpoints
                 if (queue is null)
                     return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable, title: "Personal job worker queue is not available.");
 
-                var run = await store.StartAsync(userId, task.Id, option.Id, DateTime.UtcNow, cancellationToken)
+                var now = DateTime.UtcNow;
+                if (!await quotaStore.TryConsumeAsync(userId, DateOnly.FromDateTime(now), dailyOperatorKeyJobLimit, cancellationToken))
+                    return Results.Json(new { error = "provider-quota-exceeded" }, statusCode: StatusCodes.Status429TooManyRequests);
+
+                var run = await store.StartAsync(userId, task.Id, option.Id, now, cancellationToken)
                     ?? throw new InvalidOperationException("The owned personal task could not be started.");
                 var payload = PersonalJobQueue.Serialize(new PersonalJobQueueMessage(
                     run.Id, task.Id, userId, option.Id, task.Title, task.Description));
