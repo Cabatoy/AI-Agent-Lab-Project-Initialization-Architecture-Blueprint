@@ -1,0 +1,48 @@
+# HIC development continuity — provider-neutral baseline
+
+Status: initial owner-directed portability work, 2026-12-01. This is a development-process contract, not a product runtime permission. See issues #242 and #243.
+
+## Product context and priority
+
+HIC is a multi-user, model-independent AI workspace. The MVP must demonstrate login, password reset, multiple test accounts, isolated per-user workspaces and visible model choices (free, paid and local where supported). User memory must be durable and isolated. Long-term, users may personalize their workspace and propose private improvements for integration into the shared product. Product runtime execution is governed by explicit approval, isolation and evidence. Preserve the existing Control Plane, Worker, AgentBridge and safety boundaries.
+
+The current owner priority is portable development before unrelated MVP work. Legacy local Developer Relay is retired; no local workstation or specific AI subscription is a required dependency. RunWithHIC marketing site and unrelated projects are outside this repository's scope.
+
+## Canonical state and evidence
+
+Use the current default branch and live GitHub issues, PRs, checks, and commit SHAs for progress. Use the existing vision, decision, architecture and handoff documents linked from AGENTS.md for context. Do not duplicate the entire backlog or claim that a draft PR is merged. Record important decisions and evidence through versioned PRs. Historical AWS, local runtime and identity claims must be reverified, not assumed. The baseline read on 2026-12-01 found 22 open PRs before this change, including draft PRs #241, #238, #237, #234 and #231. This is a snapshot only, not evidence of running agents. #242 tracks Relay retirement; #243 tracks portability.
+
+## Portable automation policy (contract, not installed scheduler)
+
+- On startup, issue/PR change, merge, CI completion, or periodic reconciliation, inspect the live queue, active claims, PR heads and required checks. Treat duplicate or stale events as no-ops.
+- During portability freeze, only #242/#243 and explicitly scoped child tasks are eligible for new assignment. Preserve unrelated in-flight work without starting new work or assuming existing jobs have stopped.
+- After the owner approves the portability gate, select the highest-priority ready independent work. At most two concurrent coding tasks across providers until an owner-approved policy changes that limit. No duplicate claims. A worker must hold an exclusive durable task lease before editing; renew it and release it with final evidence. Missing or ambiguous lease state means no assignment.
+- Use bounded retries (2–3 attempts for a recoverable failure); record blockers and move to a separate eligible task. Do not spin or silently discard work.
+- Review exact PR head, diff, safety, scope, dependencies, unresolved review and required checks before merge. Missing/running/failed checks mean no merge. Preserve branch protection and owner approval boundaries. Never merge solely because an agent says it is complete.
+- Record issue/PR/commit links, test evidence, unresolved blockers and next eligible work. Important updates in Turkish; suppress routine notices between 00:00 and 08:59 Europe/Istanbul.
+- No automatic deployment, live migration, external data deletion or corporate access. Existing authorizations are not transferable secrets.
+
+A future scheduler implementation must enforce these rules and persist event deduplication, lease and task state across process restarts. This document does not claim that those mechanisms or event triggers are implemented. Until proven, use manual reconciliation and avoid competing schedulers.
+
+## Provider-neutral onboarding contract
+
+1. Connect to the personal repository with least privilege. Configure credentials in the platform's approved secret store, never in Git.
+2. Read AGENTS.md and linked canonical sources. Check the current repository state and approval boundaries.
+3. Declare capabilities: repository read/write, isolated checkout, command execution, test/build, branch/PR creation, CI reads, review, merge permission, task lease and event scheduling. Missing capabilities must be explicit and must not be emulated by bypassing permission gates.
+4. Verify identity, scopes, allowed repository, sandbox and required actions with non-destructive checks. A chat-only agent can plan/review but cannot claim coding or scheduling execution.
+5. Reconcile existing tasks/PRs and acquire a durable exclusive claim before automated execution. Never run overlapping automation without a shared claim mechanism.
+6. Perform bounded work in a branch, test and open a PR. Publish evidence and release the task claim. A handoff must record incomplete work and any blockers.
+
+The next implementation slice must define a versioned machine-readable capability and task/event contract, secret references (not values), lease semantics, idempotency, adapter boundaries, and an offline reference implementation with contract tests. No particular vendor is required. A provider lacking a needed API or agent runtime may require a separate supported adapter or may be ineligible.
+
+## Portability acceptance gate
+
+- A fresh authorized agent with no chat history can discover the current state and identify the next eligible task using only repository sources and live GitHub.
+- Legacy Relay is not an operational dependency; #242 disposition is evidenced.
+- The shared policy, capability schema, durable task claim, retry and event deduplication pass offline tests, including duplicate delivery, competing agents, interrupted handover and denied capabilities.
+- Provider credentials can be replaced externally without changing project policy or losing state. No secrets in source/logs.
+- Reconcile outdated platform-specific onboarding instructions and document precedence while preserving safety. Published document snapshots are not automatically current.
+- Verify at least one cold-start development handoff in a safe isolated environment; report which capabilities were actually tested. External integrations not available for testing remain explicitly unverified.
+- Owner approves resumption of unrelated MVP assignments.
+
+This baseline does not implement the scheduler, task leases, provider adapters, or acceptance tests. Track remaining work in #243; use small reviewed PRs.
