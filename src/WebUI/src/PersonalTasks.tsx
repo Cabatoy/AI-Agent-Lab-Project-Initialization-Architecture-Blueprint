@@ -132,7 +132,7 @@ export function PersonalTasks({ onSessionEnded }: { onSessionEnded: () => void }
 
   return <section className="personal-tasks" aria-labelledby="personal-tasks-title">
     <h2 id="personal-tasks-title">Personal tasks</h2>
-    <p className="muted">Private work for this account. Choose a free hosted provider and run the task. The provider key is used for that request and is not stored. Local models stay unavailable until phase 2.</p>
+    <p className="muted">Private work for this account. Choose a free hosted provider and run the task. A provider key is optional: leave it empty to use the operator key, or enter one for this request only. It is not stored. Local models stay unavailable until phase 2.</p>
     <form className="auth-form" onSubmit={create}>
       <label htmlFor="personal-title">Task title</label>
       <input id="personal-title" required maxLength={200} value={title} onChange={event => setTitle(event.target.value)} />
@@ -159,7 +159,7 @@ export function PersonalTasks({ onSessionEnded }: { onSessionEnded: () => void }
             {provider.displayName}{provider.selectable ? '' : ' — phase 2'}
           </option>)}
         </select>
-        {selected && <p className="muted small">{selected.limitNote}{selected.endpointHost ? ` Key is sent only to ${selected.endpointHost}.` : ''}</p>}
+        {selected && <p className="muted small">{selected.limitNote}{selected.requiresKey ? ' Optional key: used only for this request and not stored. Leave it empty to use the operator key.' : ''}</p>}
         {selected?.requiresKey && <>
           <label htmlFor="personal-provider-key">Provider key</label>
           <input id="personal-provider-key" type="password" autoComplete="off" value={apiKey}

@@ -48,8 +48,7 @@ public sealed class PersonalJobRunner
         string? apiKey,
         CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(providerId) ||
-            string.Equals(providerId.Trim(), "disabled", StringComparison.OrdinalIgnoreCase))
+        if (JobProviderCatalog.IsMissingExplicitSelection(providerId))
             throw new JobRequestRejectedException("provider-required");
         if (!JobProviderCatalog.TryGetSelectable(providerId, out var option))
             throw new JobRequestRejectedException("provider-not-selectable");

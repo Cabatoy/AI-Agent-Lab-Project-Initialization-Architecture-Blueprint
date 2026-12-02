@@ -12,8 +12,15 @@
   </ItemGroup>
 
   <ItemGroup>
+	<ProjectReference Include="..\Hic.JobProviders\Hic.JobProviders.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
 	<AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleTo">
 	  <_Parameter1>AgentWorker.Tests</_Parameter1>
+	</AssemblyAttribute>
+	<AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleTo">
+	  <_Parameter1>ControlPlane.Api.Tests</_Parameter1>
 	</AssemblyAttribute>
   </ItemGroup>
 

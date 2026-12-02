@@ -421,19 +421,19 @@ async function personalJobRuns(taskId: string): Promise<PersonalJobRun[]> {
 async function startPersonalJob(taskId: string, providerId: string, apiKey?: string): Promise<PersonalJobRun> {
   if (!guid(taskId) || !/^[a-z0-9-]{1,40}$/.test(providerId))
     throw new ApiError('invalid', 'Choose a listed provider.');
-  const body = providerId === 'offline-mock'
-    ? { providerId }
-    : { providerId, apiKey: requireHostedKey(apiKey) };
+  const trimmed = apiKey?.trim() ?? '';
+  const supplied = trimmed !== '';
+  const body = supplied ? { providerId, apiKey: requireHostedKey(trimmed) } : { providerId };
   const csrf = await getCsrfToken();
-  const result = await authRequest(`/personal/tasks/${taskId}/runs`, 'POST', 201, body, csrf, 35000);
+  const result = await authRequest(`/personal/tasks/${taskId}/runs`, 'POST', 201, body, csrf, supplied ? 35000 : 8000);
   if (!personalJobRun(result) || result.taskId.toLowerCase() !== taskId.toLowerCase() || result.providerId !== providerId)
     throw new ApiError('invalid', 'Personal job response has an unexpected format.');
   return result;
 }
 
-function requireHostedKey(apiKey: string | undefined): string {
-  if (apiKey === undefined || !/^[\x21-\x7e]{16,512}$/.test(apiKey))
-    throw new ApiError('invalid', 'Enter the provider key for this request. It is not saved.');
+function requireHostedKey(apiKey: string): string {
+  if (!/^[\x21-\x7e]{16,512}$/.test(apiKey))
+    throw new ApiError('invalid', 'Enter a valid provider key, or leave it empty. It is not saved.');
   return apiKey;
 }
 

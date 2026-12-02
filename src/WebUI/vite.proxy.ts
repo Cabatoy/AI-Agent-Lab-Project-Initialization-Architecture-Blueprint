@@ -234,8 +234,17 @@ async function userAuthRequest(
         JSON.stringify({ providerId: 'offline-mock' }), undefined, userAuthCookies(req), origin, csrfToken, false, forwardedProto);
       return;
     }
-    if (!hostedJobProviders.has(fields.providerId) || Object.keys(fields).length !== 2 ||
-        typeof fields.apiKey !== 'string' || !/^[\x21-\x7e]{16,512}$/.test(fields.apiKey))
+    if (!hostedJobProviders.has(fields.providerId) ||
+        Object.keys(fields).some(key => key !== 'providerId' && key !== 'apiKey'))
+      return reject(res, 400, 'Invalid personal job request.');
+    const suppliedKey = typeof fields.apiKey === 'string' && fields.apiKey.trim() !== '';
+    if (!suppliedKey) {
+      forward(req, res, target, 'POST', path.slice(4), timeouts.upstreamTimeoutMs,
+        JSON.stringify({ providerId: fields.providerId }), undefined,
+        userAuthCookies(req), origin, csrfToken, false, forwardedProto);
+      return;
+    }
+    if (typeof fields.apiKey !== 'string' || !/^[\x21-\x7e]{16,512}$/.test(fields.apiKey))
       return reject(res, 400, 'Invalid personal job request.');
     forward(req, res, target, 'POST', path.slice(4), Math.max(timeouts.upstreamTimeoutMs, 30000),
       JSON.stringify({ providerId: fields.providerId, apiKey: fields.apiKey }), undefined,

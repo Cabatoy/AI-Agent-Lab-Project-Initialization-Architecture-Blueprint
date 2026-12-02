@@ -106,8 +106,8 @@ it('runs only after an explicit hosted choice and keeps phase 2 providers disabl
     { id: 'local-ollama', displayName: 'Ollama (local)', availability: 'reserved-local', selectable: false, requiresKey: false, defaultModel: null, endpointHost: null, limitNote: 'Phase 2.' },
   ];
   const run = {
-    id: 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', taskId: task.id, providerId: 'groq', status: 'Completed',
-    output: 'hosted-result-ok', errorCode: null, createdAtUtc: task.createdAtUtc, completedAtUtc: task.createdAtUtc,
+    id: 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', taskId: task.id, providerId: 'groq', status: 'Executing',
+    output: null, errorCode: null, createdAtUtc: task.createdAtUtc, completedAtUtc: null,
   };
   vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request, options?: RequestInit) => {
     const url = String(input);
@@ -119,8 +119,13 @@ it('runs only after an explicit hosted choice and keeps phase 2 providers disabl
     if (url === `/api/personal/tasks/${task.id}`) return Response.json(task);
     if (url === '/api/personal/providers') return Response.json(providers);
     if (url === `/api/personal/tasks/${task.id}/runs` && options?.method === 'POST') {
-      expect(JSON.parse(String(options.body))).toEqual({ providerId: 'groq', apiKey: 'synthetic-provider-key' });
+      const body = JSON.parse(String(options.body));
       expect(options.headers).toMatchObject({ 'X-HIC-CSRF': 'csrf-token' });
+      if (body.apiKey) {
+        expect(body).toEqual({ providerId: 'groq', apiKey: 'synthetic-provider-key' });
+        return Response.json({ ...run, status: 'Completed', output: 'user-key-result', completedAtUtc: task.createdAtUtc }, { status: 201 });
+      }
+      expect(body).toEqual({ providerId: 'groq' });
       return Response.json(run, { status: 201 });
     }
     if (url === `/api/personal/tasks/${task.id}/runs`) return Response.json([]);
@@ -136,9 +141,13 @@ it('runs only after an explicit hosted choice and keeps phase 2 providers disabl
   expect(screen.queryByRole('option', { name: 'Offline verification' })).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Run with selected provider' })).toBeDisabled();
   fireEvent.change(provider, { target: { value: 'groq' } });
+  const keyField = screen.getByLabelText('Provider key');
+  expect(keyField).toHaveAttribute('type', 'password');
+  expect(keyField).toHaveAttribute('autocomplete', 'off');
+  fireEvent.click(screen.getByRole('button', { name: 'Run with selected provider' }));
+  expect(await screen.findByText('Executing · groq')).toBeInTheDocument();
   fireEvent.change(screen.getByLabelText('Provider key'), { target: { value: 'synthetic-provider-key' } });
   fireEvent.click(screen.getByRole('button', { name: 'Run with selected provider' }));
-  expect(await screen.findByText('hosted-result-ok')).toBeInTheDocument();
-  expect(screen.getByText('Completed · groq')).toBeInTheDocument();
+  expect(await screen.findByText('user-key-result')).toBeInTheDocument();
   expect(screen.getByLabelText('Provider key')).toHaveValue('');
 });

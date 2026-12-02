@@ -165,11 +165,27 @@ describe('local development proxy', () => {
     const key = 'synthetic-provider-key';
     expect((await fetch(`${origin}/api/personal/providers`, { headers: { origin, cookie } })).status).toBe(200);
     expect(received.at(-1)?.url).toBe('/personal/providers');
+    for (const providerId of ['groq', 'gemini', 'openrouter']) {
+      expect((await fetch(`${origin}/api/personal/tasks/${created.id}/runs`, {
+        method: 'POST', headers, body: JSON.stringify({ providerId }),
+      })).status).toBe(201);
+      expect(JSON.parse(received.at(-1)!.body)).toEqual({ providerId });
+      expect(received.at(-1)!.body).not.toContain(key);
+    }
+    received.length = 0;
     expect((await fetch(`${origin}/api/personal/tasks/${created.id}/runs`, {
       method: 'POST', headers, body: JSON.stringify({ providerId: 'groq', apiKey: key }),
     })).status).toBe(201);
     expect(JSON.parse(received.at(-1)!.body)).toEqual({ providerId: 'groq', apiKey: key });
     received.length = 0;
+    const shortKey = 'short-secret';
+    const rejectedKey = await fetch(`${origin}/api/personal/tasks/${created.id}/runs`, {
+      method: 'POST', headers, body: JSON.stringify({ providerId: 'groq', apiKey: shortKey }),
+    });
+    expect(rejectedKey.status).toBe(400);
+    const rejectedText = await rejectedKey.text();
+    expect(rejectedText).not.toContain(shortKey);
+    expect(rejectedText).not.toContain(key);
     const missing = await fetch(`${origin}/api/personal/tasks/${created.id}/runs`, {
       method: 'POST', headers, body: JSON.stringify({ providerId: '' }),
     });
