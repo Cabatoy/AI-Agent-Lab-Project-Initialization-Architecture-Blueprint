@@ -36,8 +36,13 @@ authority. A separate, status-only, non-expiring credential survives restarts wi
   instead of the task silently stalling.
 * `docker-compose.yml` passes the variable to `control-plane` and `agent-worker` (empty default ⇒ fail-closed);
   `deploy/hic-managed/compose.yaml` passes it to the Control Plane only (the managed stack has no Worker);
-  `deploy/hic-runtime-test/compose.json` uses clearly synthetic, isolated-network-only values (decode to
-  `synthetic-hic-test-only-…`), consistent with that harness's existing synthetic database password.
+  `deploy/hic-runtime-test/compose.json` contains only dedicated environment references. The harness generates
+  independent 32-byte random Base64 Worker/operator tokens on each invocation and passes them temporarily through
+  the Compose process environment, restoring previous values afterwards. Separate staged invocations reuse the
+  owned Control Plane container's credentials only after ownership, network and configuration checks; an existing
+  Worker's credential must match. Values are never logged or written to state/generated Compose files; container
+  environment metadata still contains them. Existing projects with the old fixed-token configuration are rejected;
+  use a fresh isolated project rather than adopting those credentials.
 
 ## Rotation
 

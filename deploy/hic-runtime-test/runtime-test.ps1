@@ -74,7 +74,61 @@ function Assert-LegacyStart {
     Assert-True (-not $schema.RequiresV2) 'R2 requires start-dependencies -> prepare-schema -> start-api; legacy start did not run.'
 }
 
+function New-RuntimeCredentials {
+    $credentials = @{}
+    $random = [Security.Cryptography.RandomNumberGenerator]::Create()
+    try {
+        foreach ($name in @('HIC_RUNTIME_TEST_WORKER_TOKEN', 'HIC_RUNTIME_TEST_OPERATOR_TOKEN')) {
+            $bytes = New-Object byte[] 32
+            $random.GetBytes($bytes)
+            $credentials[$name] = [Convert]::ToBase64String($bytes)
+            [Array]::Clear($bytes, 0, $bytes.Length)
+        }
+    } finally { $random.Dispose() }
+    return $credentials
+}
+
+function Assert-CredentialReferences {
+    $cp = $template.services.'control-plane'.environment
+    $worker = $template.services.'agent-worker'.environment
+    Assert-True ($cp.HIC_WORKER_SERVICE_TOKEN -ceq '${HIC_RUNTIME_TEST_WORKER_TOKEN}' -and
+        $worker.HIC_WORKER_SERVICE_TOKEN -ceq '${HIC_RUNTIME_TEST_WORKER_TOKEN}' -and
+        $cp.HIC_LOCAL_OPERATOR_TOKEN -ceq '${HIC_RUNTIME_TEST_OPERATOR_TOKEN}') 'Only dedicated runtime-test credential references are permitted.'
+    $check = $template | ConvertTo-Json -Depth 20 | ConvertFrom-Json
+    $check.services.'control-plane'.environment.HIC_WORKER_SERVICE_TOKEN = ''
+    $check.services.'agent-worker'.environment.HIC_WORKER_SERVICE_TOKEN = ''
+    $check.services.'control-plane'.environment.HIC_LOCAL_OPERATOR_TOKEN = ''
+    Assert-True (-not ($check | ConvertTo-Json -Depth 20).Contains('${')) 'Environment interpolation outside credential fields is forbidden.'
+}
+
+function Get-RuntimeCredentials {
+    param([hashtable]$OwnedContainers)
+    if (-not $OwnedContainers.ContainsKey('control-plane')) {
+        Assert-True (-not $OwnedContainers.ContainsKey('agent-worker')) 'Worker requires the owned Control Plane.'
+        return $null
+    }
+    $credentials = @{}
+    foreach ($entry in @(
+        @('HIC_WORKER_SERVICE_TOKEN', 'HIC_RUNTIME_TEST_WORKER_TOKEN'),
+        @('HIC_LOCAL_OPERATOR_TOKEN', 'HIC_RUNTIME_TEST_OPERATOR_TOKEN')
+    )) {
+        $values = @($OwnedContainers['control-plane'].Config.Env | Where-Object { $_.StartsWith($entry[0] + '=', [StringComparison]::Ordinal) })
+        Assert-True ($values.Count -eq 1) 'Invalid isolated credential environment.'
+        $value = $values[0].Substring($entry[0].Length + 1)
+        Assert-True ($value -cmatch '^[A-Za-z0-9+/]{43}=$') 'Invalid isolated credential shape.'
+        $credentials[$entry[1]] = $value
+    }
+    Assert-True ($credentials.HIC_RUNTIME_TEST_WORKER_TOKEN -cne $credentials.HIC_RUNTIME_TEST_OPERATOR_TOKEN) 'Isolated credentials must be distinct.'
+    if ($OwnedContainers.ContainsKey('agent-worker')) {
+        $values = @($OwnedContainers['agent-worker'].Config.Env | Where-Object { $_.StartsWith('HIC_WORKER_SERVICE_TOKEN=', [StringComparison]::Ordinal) })
+        Assert-True ($values.Count -eq 1 -and $values[0] -ceq
+            ('HIC_WORKER_SERVICE_TOKEN=' + $credentials.HIC_RUNTIME_TEST_WORKER_TOKEN)) 'Worker credential mismatch.'
+    }
+    return $credentials
+}
+
 function Validate-Configuration {
+    Assert-CredentialReferences
     $script:schema = Get-SchemaBundle $sourcePath $migrationPath $versionPath
     Assert-True (@(Get-Content -LiteralPath $emptyEnv | Where-Object { $_ -match '^\s*[^#\s]' }).Count -eq 0) 'Environment file must be empty.'
     foreach ($service in $template.services.PSObject.Properties) {
@@ -93,11 +147,7 @@ function Validate-Configuration {
     }
     Assert-True ($template.services.'control-plane'.ports[0] -eq '127.0.0.1:18080:8080') 'API binding must be loopback.'
     $cpAuth = $template.services.'control-plane'.environment
-    Assert-True ($cpAuth.HIC_WORKER_SERVICE_TOKEN -match '^[A-Za-z0-9+/]{43}=$' -and
-        $cpAuth.HIC_WORKER_SERVICE_TOKEN -eq $template.services.'agent-worker'.environment.HIC_WORKER_SERVICE_TOKEN) 'Control Plane and Worker must share the synthetic Worker service token.'
-    Assert-True ($cpAuth.HIC_LOCAL_OPERATOR_TOKEN -match '^[A-Za-z0-9+/]{43}=$' -and
-        $cpAuth.HIC_LOCAL_OPERATOR_TOKEN -ne $cpAuth.HIC_WORKER_SERVICE_TOKEN -and
-        $cpAuth.HIC_LOCAL_OPERATOR_ID -match '^[0-9a-f-]{36}$') 'Operator credentials must be distinct synthetic isolated-test values.'
+    Assert-True ($cpAuth.HIC_LOCAL_OPERATOR_ID -match '^[0-9a-f-]{36}$') 'Operator identity must be an isolated-test identifier.'
     Assert-True ($template.networks.test.internal -eq $true) 'Test network must be internal.'
     Assert-True ($template.networks.test.PSObject.Properties.Name -notcontains 'external' -and $template.networks.test.PSObject.Properties.Name -notcontains 'name') 'External or explicit network names are forbidden.'
     foreach ($volume in $template.volumes.PSObject.Properties) {
@@ -117,7 +167,6 @@ function Validate-Configuration {
         $postgres.POSTGRES_PASSWORD -eq 'synthetic-hic-test-only') 'Only synthetic test database settings are permitted.'
     Assert-True ($template.services.'control-plane'.environment.ConnectionStrings__Postgres -eq
         "Host=postgres;Port=5432;Database=hic_test;Username=hic_test;Password=$($postgres.POSTGRES_PASSWORD)") 'API database must be the dedicated PostgreSQL service.'
-    Assert-True (-not ((Get-Content -LiteralPath $templatePath -Raw).Contains('${'))) 'Environment interpolation is forbidden.'
     Write-Host 'Static configuration validation passed.'
 }
 
@@ -136,7 +185,18 @@ function Invoke-Native {
 
 function Invoke-Compose {
     param([string[]]$Arguments)
-    $null = Invoke-Native (@('compose', '--env-file', $emptyEnv, '-p', $Project, '-f', $configPath) + $Arguments)
+    $previous = @{}
+    try {
+        foreach ($name in $runtimeCredentials.Keys) {
+            $previous[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
+            [Environment]::SetEnvironmentVariable($name, $runtimeCredentials[$name], 'Process')
+        }
+        $null = Invoke-Native (@('compose', '--env-file', $emptyEnv, '-p', $Project, '-f', $configPath) + $Arguments)
+    } finally {
+        foreach ($name in $previous.Keys) {
+            [Environment]::SetEnvironmentVariable($name, $previous[$name], 'Process')
+        }
+    }
 }
 
 function Get-Property {
@@ -197,6 +257,7 @@ function Get-Resources {
             $expectedEnvironment = Get-Property $expectedService 'environment'
             if ($null -ne $expectedEnvironment) {
                 foreach ($entry in $expectedEnvironment.PSObject.Properties) {
+                    if ($entry.Name -in @('HIC_WORKER_SERVICE_TOKEN', 'HIC_LOCAL_OPERATOR_TOKEN')) { continue }
                     Assert-True ((Get-Property $item.Config 'Env') -contains "$($entry.Name)=$($entry.Value)") 'Runtime environment differs from isolated settings.'
                 }
             }
@@ -233,6 +294,8 @@ function Get-Resources {
         Assert-Labels $network.labels
         Assert-True ($network.internal -eq $true) 'Runtime network is not internal.'
     }
+    $activeCredentials = Get-RuntimeCredentials $containers
+    if ($null -ne $activeCredentials) { $script:runtimeCredentials = $activeCredentials }
 }
 
 function Get-ContainerId {
@@ -482,6 +545,7 @@ function Get-IsolatedConfiguration {
     return ($configuration | ConvertTo-Json -Depth 20)
 }
 
+$runtimeCredentials = New-RuntimeCredentials
 Validate-Configuration
 if ($Action -eq 'validate') { return }
 if ($Action -eq 'start') { Assert-LegacyStart }
@@ -580,9 +644,8 @@ if ($Action -eq 'worker') {
     Assert-True (-not $containers.ContainsKey('agent-worker') -or -not $containers['agent-worker'].State.Running) 'Worker must be stopped before queue assertion.'
     Assert-True ((Get-QueueLength 'agentlab:task-queue') -eq 0 -and (Get-QueueLength 'agentlab:task-queue:dead-letter') -eq 0) 'Unexpected queue data.'
     Assert-ApiBinding
-    # Synthetic, isolated-network-only credentials from the validated template (never real secrets).
-    $cpEnvironment = $template.services.'control-plane'.environment
-    $workerServiceToken = $cpEnvironment.HIC_WORKER_SERVICE_TOKEN
+    # Reuse the owned API's generated credentials across separate staged invocations.
+    $workerServiceToken = $runtimeCredentials.HIC_RUNTIME_TEST_WORKER_TOKEN
     # The restricted Worker credential must NOT authorize approval.
     $serviceApprovalStatus = 0
     try {
@@ -594,7 +657,7 @@ if ($Action -eq 'worker') {
     Assert-True ((Invoke-Api "/tasks/$id").status -eq 'Draft') 'Rejected approval must not change the task.'
     try {
         $sessionResponse = Invoke-WebRequest -Uri "http://127.0.0.1:$ApiPort/local-runner/session" -Method Post -TimeoutSec 5 -UseBasicParsing `
-            -ContentType 'application/json' -Body (@{ bootstrapToken = $cpEnvironment.HIC_LOCAL_OPERATOR_TOKEN } | ConvertTo-Json)
+            -ContentType 'application/json' -Body (@{ bootstrapToken = $runtimeCredentials.HIC_RUNTIME_TEST_OPERATOR_TOKEN } | ConvertTo-Json)
         $operatorSession = ($sessionResponse.Content | ConvertFrom-Json).accessToken
         Assert-True ($operatorSession -match '^[A-Za-z0-9+/]{43}=$') 'Unexpected operator session shape.'
         $approvalResponse = Invoke-WebRequest -Uri "http://127.0.0.1:$ApiPort/tasks/$id/approve" -Method Post -TimeoutSec 5 -UseBasicParsing `

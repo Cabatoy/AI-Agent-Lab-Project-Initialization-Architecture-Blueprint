@@ -29,7 +29,8 @@ public class WorkerServiceCredentialTests
         Assert.False(credential.Authenticate($"bearer {token}"));
         Assert.False(credential.Authenticate($"Basic {token}"));
         Assert.False(credential.Authenticate($"Bearer {NewToken()}"));
-        Assert.False(credential.Authenticate($"Bearer {token[..^2]}A="));
+        var changedToken = (token[0] == 'A' ? 'B' : 'A') + token[1..];
+        Assert.False(credential.Authenticate(string.Concat("Bearer", " ", changedToken)));
         Assert.False(credential.Authenticate($"Bearer {token} "));
         Assert.False(credential.Authenticate("Bearer "));
     }
