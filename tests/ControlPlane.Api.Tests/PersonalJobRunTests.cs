@@ -643,13 +643,38 @@ public class PersonalJobRunTests
                 Assert.Equal(0, await db.QuerySingleAsync<int>("""
                     select count(*)::int
                     from hic_operator_key_daily_usage
-                    where owner_user_id = @ownerId and usage_date_utc = @consumedDay;
-                    """, new { ownerId = owner.Id, consumedDay }));
+                    where owner_user_id = @ownerId and usage_date_utc = cast(@consumedDay as date);
+                    """, new { ownerId = owner.Id, consumedDay = consumedDay.ToString("yyyy-MM-dd") }));
                 Assert.Equal(1, await db.QuerySingleAsync<int>("""
                     select job_count
                     from hic_operator_key_daily_usage
-                    where owner_user_id = @ownerId and usage_date_utc = @nextDay;
-                    """, new { ownerId = owner.Id, nextDay }));
+                    where owner_user_id = @ownerId and usage_date_utc = cast(@nextDay as date);
+                    """, new { ownerId = owner.Id, nextDay = nextDay.ToString("yyyy-MM-dd") }));
+
+                var concurrentDay = nextDay.AddDays(1);
+                Assert.True(await quota.TryConsumeAsync(owner.Id, concurrentDay, 2, CancellationToken.None));
+                var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                async Task Refund()
+                {
+                    await start.Task;
+                    await quota.RefundAsync(owner.Id, concurrentDay, CancellationToken.None);
+                }
+                async Task Consume()
+                {
+                    await start.Task;
+                    Assert.True(await quota.TryConsumeAsync(owner.Id, concurrentDay, 2, CancellationToken.None));
+                }
+
+                var refundTask = Refund();
+                var consumeTask = Consume();
+                start.SetResult();
+                await Task.WhenAll(refundTask, consumeTask);
+
+                Assert.Equal(1, await db.QuerySingleAsync<int>("""
+                    select job_count
+                    from hic_operator_key_daily_usage
+                    where owner_user_id = @ownerId and usage_date_utc = cast(@concurrentDay as date);
+                    """, new { ownerId = owner.Id, concurrentDay = concurrentDay.ToString("yyyy-MM-dd") }));
             }
             finally
             {

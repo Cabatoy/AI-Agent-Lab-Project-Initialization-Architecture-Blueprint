@@ -61,21 +61,33 @@ internal sealed class SqlOperatorKeyQuotaStore(string connectionString)
             OwnerId = ownerId,
             UtcDate = utcDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
         };
-        var decremented = await connection.ExecuteAsync(new CommandDefinition("""
-            update hic_operator_key_daily_usage
-            set job_count = job_count - 1
+        var jobCount = await connection.QuerySingleOrDefaultAsync<int?>(new CommandDefinition("""
+            select job_count
+            from hic_operator_key_daily_usage
             where owner_user_id = @OwnerId
               and usage_date_utc = cast(@UtcDate as date)
-              and job_count > 1;
+            for update;
             """, parameters, transaction, cancellationToken: cancellationToken));
-        if (decremented == 0)
+        if (jobCount is 1)
         {
             await connection.ExecuteAsync(new CommandDefinition("""
                 delete from hic_operator_key_daily_usage
                 where owner_user_id = @OwnerId
                   and usage_date_utc = cast(@UtcDate as date)
-                  and job_count = 1;
-                """, parameters, transaction, cancellationToken: cancellationToken));
+                  and job_count = @JobCount;
+                """, new { parameters.OwnerId, parameters.UtcDate, JobCount = jobCount.Value },
+                transaction, cancellationToken: cancellationToken));
+        }
+        else if (jobCount is > 1)
+        {
+            await connection.ExecuteAsync(new CommandDefinition("""
+                update hic_operator_key_daily_usage
+                set job_count = job_count - 1
+                where owner_user_id = @OwnerId
+                  and usage_date_utc = cast(@UtcDate as date)
+                  and job_count = @JobCount;
+                """, new { parameters.OwnerId, parameters.UtcDate, JobCount = jobCount.Value },
+                transaction, cancellationToken: cancellationToken));
         }
         await transaction.CommitAsync(cancellationToken);
     }
