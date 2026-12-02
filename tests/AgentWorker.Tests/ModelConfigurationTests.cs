@@ -147,6 +147,99 @@ public class ModelConfigurationTests
         Assert.IsType<PodmanAiLabModelClient>(client);
     }
 
+    [Theory]
+    [InlineData(HttpStatusCode.BadRequest, false)]
+    [InlineData(HttpStatusCode.Unauthorized, false)]
+    [InlineData(HttpStatusCode.RequestTimeout, true)]
+    [InlineData((HttpStatusCode)429, true)]
+    [InlineData(HttpStatusCode.InternalServerError, true)]
+    [InlineData(HttpStatusCode.ServiceUnavailable, true)]
+    public async Task ChatHttpError_DoesNotCallLegacyCompletion(HttpStatusCode status, bool transient)
+    {
+        var routes = new List<string>();
+        using var httpClient = new HttpClient(new StubHandler((request, _) =>
+        {
+            routes.Add(request.RequestUri!.AbsolutePath);
+            return Task.FromResult(new HttpResponseMessage(status));
+        }));
+        var client = new PodmanAiLabModelClient(
+            new ModelOptions("ollama", "http://127.0.0.1:1234", "test-model", null, 30), httpClient);
+
+        var result = await client.GenerateAsync("test prompt", CancellationToken.None);
+
+        Assert.False(result.Success);
+        Assert.Equal(transient, result.IsTransient);
+        Assert.Equal(new[] { "/v1/chat/completions" }, routes);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.NotFound)]
+    [InlineData(HttpStatusCode.MethodNotAllowed)]
+    [InlineData(HttpStatusCode.NotImplemented)]
+    public async Task UnsupportedChatRoute_CallsLegacyCompletion(HttpStatusCode status)
+    {
+        var routes = new List<string>();
+        using var httpClient = new HttpClient(new StubHandler((request, _) =>
+        {
+            var route = request.RequestUri!.AbsolutePath;
+            routes.Add(route);
+            return Task.FromResult(route == "/v1/chat/completions"
+                ? new HttpResponseMessage(status)
+                : new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("{\"choices\":[{\"text\":\"legacy answer\"}]}")
+                });
+        }));
+        var client = new PodmanAiLabModelClient(
+            new ModelOptions("ollama", "http://127.0.0.1:1234", "test-model", null, 30), httpClient);
+
+        var result = await client.GenerateAsync("test prompt", CancellationToken.None);
+
+        Assert.True(result.Success);
+        Assert.Equal("legacy answer", result.Content);
+        Assert.Equal(new[] { "/v1/chat/completions", "/v1/completions" }, routes);
+    }
+
+    [Theory]
+    [InlineData("invalid json")]
+    [InlineData("{\"choices\":[]}")]
+    [InlineData("{\"choices\":[{\"message\":{\"content\":\"\"}}]}")]
+    public async Task InvalidOrEmptyChatResponse_DoesNotCallLegacyCompletion(string body)
+    {
+        var routes = new List<string>();
+        using var httpClient = new HttpClient(new StubHandler((request, _) =>
+        {
+            routes.Add(request.RequestUri!.AbsolutePath);
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) });
+        }));
+        var client = new PodmanAiLabModelClient(
+            new ModelOptions("ollama", "http://127.0.0.1:1234", "test-model", null, 30), httpClient);
+
+        var result = await client.GenerateAsync("test prompt", CancellationToken.None);
+
+        Assert.False(result.Success);
+        Assert.Equal(new[] { "/v1/chat/completions" }, routes);
+    }
+
+    [Fact]
+    public async Task ChatTransportFailure_DoesNotCallLegacyCompletion()
+    {
+        var routes = new List<string>();
+        using var httpClient = new HttpClient(new StubHandler((request, _) =>
+        {
+            routes.Add(request.RequestUri!.AbsolutePath);
+            throw new HttpRequestException("transport failure");
+        }));
+        var client = new PodmanAiLabModelClient(
+            new ModelOptions("ollama", "http://127.0.0.1:1234", "test-model", null, 30), httpClient);
+
+        var result = await client.GenerateAsync("test prompt", CancellationToken.None);
+
+        Assert.False(result.Success);
+        Assert.True(result.IsTransient);
+        Assert.Equal(new[] { "/v1/chat/completions" }, routes);
+    }
+
     [Fact]
     public async Task ProviderHttpError_DoesNotReturnRawResponseBody()
     {
@@ -228,7 +321,7 @@ public class ModelConfigurationTests
             var received = new List<string>();
             async Task Respond()
             {
-                for (var i = 0; i < 2; i++)
+                for (var i = 0; i < 1; i++)
                 {
                     using var connection = await listener.AcceptTcpClientAsync(timeout.Token);
                     await using var stream = connection.GetStream();
@@ -248,7 +341,8 @@ public class ModelConfigurationTests
             var result = await client.GenerateAsync("sensitive prompt", timeout.Token);
             await server;
             Assert.False(result.Success);
-            Assert.Equal(2, received.Count);
+            Assert.Single(received);
+            Assert.False(listener.Pending());
             Assert.All(received, request => Assert.DoesNotContain("/unapproved", request));
         }
         finally { listener.Stop(); }

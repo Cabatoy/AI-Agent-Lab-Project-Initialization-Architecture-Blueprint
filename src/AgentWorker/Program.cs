@@ -590,10 +590,15 @@ internal sealed class PodmanAiLabModelClient : IModelClient
             max_tokens = 1024
         });
 
-        var chatResult = await SendAndParseAsync("/v1/chat/completions", chatPayload, cancellationToken);
+        var (chatResult, routeUnsupported) = await SendAndParseAsync("/v1/chat/completions", chatPayload, cancellationToken);
         if (chatResult.Success)
         {
             return chatResult;
+        }
+
+        if (!routeUnsupported)
+        {
+            return ModelResult.Fail("Provider request failed.", chatResult.IsTransient);
         }
 
         var completionPayload = JsonSerializer.Serialize(new
@@ -605,7 +610,7 @@ internal sealed class PodmanAiLabModelClient : IModelClient
             max_tokens = 1024
         });
 
-        var completionResult = await SendAndParseAsync("/v1/completions", completionPayload, cancellationToken);
+        var (completionResult, _) = await SendAndParseAsync("/v1/completions", completionPayload, cancellationToken);
         if (completionResult.Success)
         {
             return completionResult;
@@ -614,38 +619,39 @@ internal sealed class PodmanAiLabModelClient : IModelClient
         return ModelResult.Fail("Provider request failed.", chatResult.IsTransient || completionResult.IsTransient);
     }
 
-    private async Task<ModelResult> SendAndParseAsync(string route, string jsonPayload, CancellationToken cancellationToken)
+    private async Task<(ModelResult Result, bool RouteUnsupported)> SendAndParseAsync(string route, string jsonPayload, CancellationToken cancellationToken)
     {
         try
         {
             using var request = new StringContent(jsonPayload, Encoding.UTF8, "application/json");
             using var response = await _httpClient.PostAsync(route, request, cancellationToken);
-            var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
-
             if (!response.IsSuccessStatusCode)
             {
                 var transient = IsTransientStatusCodeLocal(response.StatusCode);
-                return ModelResult.Fail($"Provider returned HTTP {(int)response.StatusCode}.", transient);
+                var routeUnsupported = response.StatusCode is HttpStatusCode.NotFound
+                    or HttpStatusCode.MethodNotAllowed or HttpStatusCode.NotImplemented;
+                return (ModelResult.Fail($"Provider returned HTTP {(int)response.StatusCode}.", transient), routeUnsupported);
             }
 
+            var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
             using var document = JsonDocument.Parse(responseBody);
             if (!document.RootElement.TryGetProperty("choices", out var choices) || choices.GetArrayLength() == 0)
             {
-                return ModelResult.Fail($"{route} returned no choices.");
+                return (ModelResult.Fail($"{route} returned no choices."), false);
             }
 
             var content = ExtractContent(choices[0]);
-            return string.IsNullOrWhiteSpace(content)
+            return (string.IsNullOrWhiteSpace(content)
                 ? ModelResult.Fail($"{route} returned empty content.")
-                : ModelResult.Ok(content.Trim());
+                : ModelResult.Ok(content.Trim()), false);
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or TimeoutException)
         {
-            return ModelResult.Fail("Provider request failed.", true);
+            return (ModelResult.Fail("Provider request failed.", true), false);
         }
         catch (Exception ex) when (ex is JsonException or InvalidOperationException)
         {
-            return ModelResult.Fail("Provider returned an invalid response.");
+            return (ModelResult.Fail("Provider returned an invalid response."), false);
         }
     }
 
