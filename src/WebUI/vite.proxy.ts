@@ -5,6 +5,9 @@ import { COMMAND_CENTER_HEADER, COMMAND_CENTER_HEADER_VALUE, MAX_REQUEST_BYTES, 
 const readPath = /^\/api\/(?:health|tasks|plans|diagnostics\/local|tasks\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
 const userAuthPath = /^\/api\/(?:auth\/(?:csrf|session|login|logout|register|password\/(?:forgot|reset))|account\/me)$/;
 const personalTaskPath = /^\/api\/personal\/tasks(?:\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?$/i;
+const personalProviderPath = '/api/personal/providers';
+const personalRunPath = /^\/api\/personal\/tasks\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/runs$/i;
+const hostedJobProviders = new Set(['groq', 'gemini', 'openrouter']);
 const personalConversationPath = /^\/api\/personal\/conversations(?:\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?$/i;
 const createPath = '/api/tasks';
 const localRunnerPath = /^\/api\/local-runner\/(?:session|capabilities|tasks\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/(?:intent|approve)|runs\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:\/execute)?)$/i;
@@ -140,10 +143,11 @@ async function userAuthRequest(
   const isReset = req.method === 'POST' && path === '/api/auth/password/reset';
   const isRegister = req.method === 'POST' && path === '/api/auth/register';
   const isPersonalCreate = req.method === 'POST' && path === '/api/personal/tasks';
+  const isRunStart = req.method === 'POST' && personalRunPath.test(path);
   const isConversationCreate = req.method === 'POST' && path === '/api/personal/conversations';
   const isPersonal = personalTaskPath.test(path);
   const forwardedProto = origin.startsWith('https://') ? 'https' : 'http';
-  if ((!isGet && !isLogin && !isLogout && !isForgot && !isReset && !isRegister && !isPersonalCreate && !isConversationCreate) ||
+  if ((!isGet && !isLogin && !isLogout && !isForgot && !isReset && !isRegister && !isPersonalCreate && !isConversationCreate && !isRunStart) ||
       (isGet && (path === '/api/auth/password/forgot' || path === '/api/auth/password/reset' || path === '/api/auth/register')))
     return reject(res, 403, 'Authentication endpoint is not allowlisted.', true);
   if (header(req, 'proxy-authorization') !== undefined || header(req, 'authorization') !== undefined)
@@ -185,7 +189,7 @@ async function userAuthRequest(
   if (encoding !== undefined && encoding.toLowerCase() !== 'identity')
     return reject(res, 415, 'Encoded request bodies are not accepted.', true);
   const declared = Number(header(req, 'content-length') ?? '0');
-  const maxBytes = isRegister ? 8192 : isPersonal ? 16384 : MAX_AUTH_REQUEST_BYTES;
+  const maxBytes = isRunStart ? 4096 : isRegister ? 8192 : isPersonal ? 16384 : MAX_AUTH_REQUEST_BYTES;
   if (Number.isFinite(declared) && declared > maxBytes)
     return reject(res, 413, 'Request body is too large.', true);
 
@@ -215,6 +219,24 @@ async function userAuthRequest(
       return reject(res, 400, 'Invalid personal conversation request.');
     forward(req, res, target, 'POST', path.slice(4), timeouts.upstreamTimeoutMs,
       JSON.stringify({ title: fields.title }), undefined,
+      userAuthCookies(req), origin, csrfToken, false, forwardedProto);
+    return;
+  }
+  if (isRunStart) {
+    if (typeof fields.providerId !== 'string' || !/^[a-z0-9-]{1,40}$/.test(fields.providerId))
+      return reject(res, 400, 'Invalid personal job request.');
+    if (fields.providerId === 'offline-mock') {
+      if (Object.keys(fields).length !== 1)
+        return reject(res, 400, 'Invalid personal job request.');
+      forward(req, res, target, 'POST', path.slice(4), Math.max(timeouts.upstreamTimeoutMs, 30000),
+        JSON.stringify({ providerId: 'offline-mock' }), undefined, userAuthCookies(req), origin, csrfToken, false, forwardedProto);
+      return;
+    }
+    if (!hostedJobProviders.has(fields.providerId) || Object.keys(fields).length !== 2 ||
+        typeof fields.apiKey !== 'string' || !/^[\x21-\x7e]{16,512}$/.test(fields.apiKey))
+      return reject(res, 400, 'Invalid personal job request.');
+    forward(req, res, target, 'POST', path.slice(4), Math.max(timeouts.upstreamTimeoutMs, 30000),
+      JSON.stringify({ providerId: fields.providerId, apiKey: fields.apiKey }), undefined,
       userAuthCookies(req), origin, csrfToken, false, forwardedProto);
     return;
   }
@@ -396,7 +418,8 @@ export function localApiProxy(value?: string, options: ProxyOptions = {}): Plugi
             (authority !== undefined && authority !== `127.0.0.1:${port}`))
           return reject(res, 403, 'Unexpected host.');
         const requestOrigin = header(req, 'origin');
-        if (userAuthPath.test(path) || personalTaskPath.test(path) || personalConversationPath.test(path)) {
+        if (userAuthPath.test(path) || personalTaskPath.test(path) || personalConversationPath.test(path) ||
+            path === personalProviderPath || personalRunPath.test(path)) {
           void userAuthRequest(req, res, target, origin, path, timeouts);
           return;
         }

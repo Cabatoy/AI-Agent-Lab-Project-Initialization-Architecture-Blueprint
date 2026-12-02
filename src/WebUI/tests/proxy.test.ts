@@ -159,6 +159,31 @@ describe('local development proxy', () => {
     expect(received).toEqual([]);
   });
 
+  it('forwards a personal job only for an allowlisted provider and does not echo a rejected key', async () => {
+    const cookie = 'hic-user-session=synthetic; hic-antiforgery=synthetic';
+    const headers = { origin, cookie, 'content-type': 'application/json', 'x-hic-csrf': 'token' };
+    const key = 'synthetic-provider-key';
+    expect((await fetch(`${origin}/api/personal/providers`, { headers: { origin, cookie } })).status).toBe(200);
+    expect(received.at(-1)?.url).toBe('/personal/providers');
+    expect((await fetch(`${origin}/api/personal/tasks/${created.id}/runs`, {
+      method: 'POST', headers, body: JSON.stringify({ providerId: 'groq', apiKey: key }),
+    })).status).toBe(201);
+    expect(JSON.parse(received.at(-1)!.body)).toEqual({ providerId: 'groq', apiKey: key });
+    received.length = 0;
+    const rejected = await fetch(`${origin}/api/personal/tasks/${created.id}/runs`, {
+      method: 'POST', headers, body: JSON.stringify({ providerId: 'local-ollama', apiKey: key }),
+    });
+    expect(rejected.status).toBe(400);
+    expect(await rejected.text()).not.toContain(key);
+    expect((await fetch(`${origin}/api/personal/tasks/${created.id}/runs`, {
+      method: 'POST', headers, body: JSON.stringify({ providerId: 'offline-mock', apiKey: key }),
+    })).status).toBe(400);
+    expect((await fetch(`${origin}/api/tasks/${created.id}/approve`, {
+      method: 'POST', headers, body: '{}',
+    })).status).toBe(403);
+    expect(received).toEqual([]);
+  });
+
   it('only proxies conversation reads and bounded title-only creation with session cookies and CSRF', async () => {
     const cookie = 'hic-user-session=synthetic; hic-antiforgery=synthetic; unrelated=private';
     const path = '/api/personal/conversations';

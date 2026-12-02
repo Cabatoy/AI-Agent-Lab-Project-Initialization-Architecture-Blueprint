@@ -22,6 +22,11 @@
     <EmbeddedResource Include="Migrations\014-personal-tasks.sql" LogicalName="PersonalTaskMigration" />
     <EmbeddedResource Include="Migrations\015-personal-conversations.sql" LogicalName="PersonalConversationMigration" />
     <EmbeddedResource Include="Migrations\017-registration-invites.sql" LogicalName="RegistrationInviteMigration" />
+    <EmbeddedResource Include="Migrations\018-personal-task-runs.sql" LogicalName="PersonalTaskRunMigration" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Hic.JobProviders\Hic.JobProviders.csproj" />
   </ItemGroup>
 
   <ItemGroup>
