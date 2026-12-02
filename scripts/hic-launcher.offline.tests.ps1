@@ -231,8 +231,10 @@ if ($composeText -match '(?m)^\s*agent-worker\s*:' -or
     $composeText -match '(?m)^\s*ports\s*:\s*\r?\n\s*-\s*"?6379:') {
     throw 'Managed Compose must not start Worker or publish database/cache ports.'
 }
-if ($composeText -notmatch '127\.0\.0\.1:' -or $composeText -notmatch 'HIC_DB_PASSWORD') {
-    throw 'Managed Compose must use loopback CP binding and per-install credentials.'
+if ($composeText -notmatch '127\.0\.0\.1:' -or $composeText -notmatch 'HIC_DB_PASSWORD' -or
+    $composeText -notmatch '(?m)^\s*migrate\s*:' -or
+    $composeText -notmatch 'service_completed_successfully') {
+    throw 'Managed Compose must use loopback binding, per-install credentials, and a one-shot migration dependency.'
 }
 Write-Host 'Managed single-command policy + Compose isolation: PASS'
 
@@ -336,8 +338,8 @@ if ($previewIndex -lt 0 -or $podmanIndex -lt 0 -or $previewIndex -ge $podmanInde
 Write-Host 'Isolated native input preview decision and WSL independence: PASS'
 
 
-# Fresh R2-schema bootstrap is restricted to the greenfield managed branch.
-# CI does not invoke a database migration or start a container here.
+# V2 bootstrap is restricted to greenfield provisioning; forward migrations run on both paths.
+# This offline policy test does not invoke a database migration or start a container.
 $managedSource = Get-Content -Raw (Join-Path $PSScriptRoot 'hic-managed.ps1')
 $fresh = $managedSource.IndexOf("if (" + '$decision.action' + " -eq 'bootstrap')")
 $dbFirst = $managedSource.IndexOf('up --detach postgres redis', $fresh)
@@ -345,6 +347,14 @@ $schema = $managedSource.IndexOf('run --rm schema-init', $fresh)
 $cpLast = $managedSource.IndexOf('up --detach --build control-plane', $fresh)
 if ($fresh -lt 0 -or $dbFirst -lt $fresh -or $schema -le $dbFirst -or $cpLast -le $schema) {
     throw 'Brand new managed database must start, get guarded schema v2, then start Control Plane.'
+}
+$resume = $managedSource.IndexOf('$startOrder = @(''hic-managed-postgres'', ''hic-managed-redis'')')
+$migrate = if ($resume -ge 0) { $managedSource.IndexOf('run --build --rm migrate', $resume) } else { -1 }
+$resumeControlPlane = if ($migrate -ge 0) {
+    $managedSource.IndexOf("start', 'hic-managed-control-plane'", $migrate)
+} else { -1 }
+if ($resume -lt 0 -or $migrate -le $resume -or $resumeControlPlane -le $migrate) {
+    throw 'Existing managed startup must run forward migrations after PostgreSQL and before Control Plane.'
 }
 if ($managedSource.IndexOf('run --rm schema-init', $cpLast) -ne -1) {
     throw 'Managed schema-init must never be called during the existing-container resume path.'

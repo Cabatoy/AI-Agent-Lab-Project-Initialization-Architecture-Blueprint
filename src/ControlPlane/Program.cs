@@ -10,7 +10,8 @@ using Npgsql;
 using StackExchange.Redis;
 using ControlPlane.Api.TransactionalMail;
 
-var builder = WebApplication.CreateBuilder(args);
+var runMigrationsOnly = args.Length == 1 && string.Equals(args[0], "migrate", StringComparison.OrdinalIgnoreCase);
+var builder = WebApplication.CreateBuilder(runMigrationsOnly ? Array.Empty<string>() : args);
 builder.Services.Configure<ForwardedHeadersOptions>(HicForwardedHeaders.Configure);
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(options =>
@@ -39,6 +40,24 @@ else
 
 var postgresConnectionString = builder.Configuration.GetConnectionString("Postgres")
     ?? "Host=localhost;Port=5432;Database=agentlab;Username=agentlab;Password=agentlab";
+if (builder.Configuration.GetConnectionString("Postgres") is null &&
+    builder.Configuration["HIC_DB_PASSWORD"] is { Length: > 0 } managedDatabasePassword)
+{
+    postgresConnectionString = new NpgsqlConnectionStringBuilder
+    {
+        Host = "postgres",
+        Database = "hic",
+        Username = "hic",
+        Password = managedDatabasePassword
+    }.ConnectionString;
+}
+
+if (runMigrationsOnly)
+{
+    await ProductSchemaMigrator.ApplyAsync(postgresConnectionString);
+    return;
+}
+
 var redisConnectionString = builder.Configuration.GetConnectionString("Redis") ?? "localhost:6379";
 var trustedAuthOrigin = HicAuthRequestGuard.NormalizeTrustedOrigin(
     builder.Configuration["HIC_AUTH_TRUSTED_ORIGIN"], builder.Environment.IsDevelopment());
@@ -173,7 +192,10 @@ var redis = await ConnectRedisWithRetryAsync(redisConnectionString, app.Logger);
 var redisDb = redis.GetDatabase();
 const string queueKey = "agentlab:task-queue";
 
-await InitializeSchemaWithRetryAsync(postgresConnectionString, app.Logger);
+await InitializeSchemaWithRetryAsync(
+    postgresConnectionString,
+    app.Logger,
+    builder.Configuration.GetValue("DatabaseMigrations:Enabled", true));
 await HicTestUserProvisioner.ProvisionAsync(
     postgresConnectionString,
     builder.Configuration,
@@ -621,23 +643,33 @@ static async Task<ConnectionMultiplexer> ConnectRedisWithRetryAsync(string conne
     throw new InvalidOperationException("Redis connection could not be established after retries.", lastError);
 }
 
-static async Task InitializeSchemaWithRetryAsync(string postgresConnectionString, ILogger logger)
+static async Task InitializeSchemaWithRetryAsync(
+    string postgresConnectionString,
+    ILogger logger,
+    bool automaticMigrationsEnabled)
 {
     const int maxAttempts = 10;
-    Exception? lastError = null;
 
     for (var attempt = 1; attempt <= maxAttempts; attempt++)
     {
         try
         {
+            if (automaticMigrationsEnabled)
+                await ProductSchemaMigrator.ApplyAsync(postgresConnectionString);
             await ExecutionSchema.VerifyAsync(postgresConnectionString);
             await InitializeSchemaAsync(postgresConnectionString);
             return;
         }
-        catch (Exception ex)
+        catch (ProductSchemaMigrationException ex)
         {
-            lastError = ex;
-            logger.LogWarning(ex, "PostgreSQL schema init attempt {Attempt}/{MaxAttempts} failed.", attempt, maxAttempts);
+            logger.LogError("Product database migration failed: {Failure}", ex.Message);
+            throw;
+        }
+        catch (Exception)
+        {
+            logger.LogWarning(
+                "PostgreSQL schema init attempt {Attempt}/{MaxAttempts} failed; details withheld.",
+                attempt, maxAttempts);
             if (attempt < maxAttempts)
             {
                 await Task.Delay(TimeSpan.FromSeconds(Math.Min(5, attempt)));
@@ -645,64 +677,13 @@ static async Task InitializeSchemaWithRetryAsync(string postgresConnectionString
         }
     }
 
-    throw new InvalidOperationException("PostgreSQL schema init failed after retries.", lastError);
+    throw new InvalidOperationException("PostgreSQL schema init failed after retries; details withheld.");
 }
 
 static async Task InitializeSchemaAsync(string postgresConnectionString)
 {
     await using var connection = new NpgsqlConnection(postgresConnectionString);
-    await connection.ExecuteAsync(@"
-        create table if not exists tasks (
-            id uuid primary key,
-            title text not null,
-            description text not null,
-            status text not null,
-            attempt_count integer not null default 0,
-            result text null,
-            error_message text null,
-            created_at_utc timestamp with time zone not null,
-            updated_at_utc timestamp with time zone not null
-        );
-
-        create table if not exists task_status_transitions (
-            id uuid primary key,
-            task_id uuid not null references tasks(id) on delete cascade,
-            from_status text not null,
-            to_status text not null,
-            source text not null,
-            changed_at_utc timestamp with time zone not null,
-            note text null
-        );
-
-        create index if not exists ix_task_status_transitions_task_id_changed_at
-            on task_status_transitions(task_id, changed_at_utc desc);
-
-        create table if not exists execution_plans (
-            id uuid primary key,
-            project_key text null,
-            request_title text not null,
-            request_description text null,
-            status text not null,
-            plan_summary text not null,
-            created_at_utc timestamp with time zone not null,
-            updated_at_utc timestamp with time zone not null
-        );
-
-        alter table execution_plans add column if not exists project_key text null;
-        alter table execution_plans add column if not exists request_title text not null default '';
-        alter table execution_plans add column if not exists request_description text null;
-        alter table execution_plans add column if not exists status text not null default 'Proposed';
-        alter table execution_plans add column if not exists plan_summary text not null default '';
-        alter table execution_plans add column if not exists created_at_utc timestamp with time zone not null default now();
-        alter table execution_plans add column if not exists updated_at_utc timestamp with time zone not null default now();
-
-        create index if not exists ix_execution_plans_created_at
-            on execution_plans(created_at_utc desc);
-
-        alter table tasks add column if not exists attempt_count integer not null default 0;
-        alter table tasks add column if not exists result text null;
-        alter table tasks add column if not exists error_message text null;
-    ");
+    await ExecutionSchema.InitializeAsync(connection);
 }
 
 internal static class TaskStatuses

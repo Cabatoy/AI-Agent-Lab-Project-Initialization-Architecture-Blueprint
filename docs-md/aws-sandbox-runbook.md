@@ -104,7 +104,7 @@ Portta yanıt yoksa hangi servis ve checkout’un o porta ait olduğunu belirle.
 ### Stack’i yeniden ayağa kaldırırken
 
 - Son test kaydı ayrılmış PostgreSQL ve Redis kaynaklarında `hic_main_e842ff_test` adlı test veritabanını, `main` üzerindeki `e842ff7` commit’ini ve Worker kapalı durumunu gösteriyor. Komutların tamamı, özel Compose override dosyası ve son checkout dizini kayıtta yok. Eski testin birebir yeniden üretildiğini söylemeden bunları EC2’de doğrula.
-- Repository’deki referans manifest `deploy/hic-managed/compose.yaml`. İçindeki temel sıra `postgres` ve `redis` → sadece yeni ve boş DB için tek seferlik `schema-init` → `control-plane`. Manifest varsayılan `hic` veritabanını ve sabit container/volume isimlerini kullanıyor. Yalnız `--project-name` değiştirmek bu isimleri izole etmez. Ayrıca Control Plane build’i seçilen checkout’taki Dockerfile’dan gelir.
+- Repository’deki referans manifest `deploy/hic-managed/compose.yaml`. İçindeki sıra `postgres` ve `redis` → yalnız yeni ve boş DB için tek seferlik `schema-init` → tek seferlik `migrate` → `control-plane` şeklindedir. `schema-init` yalnız yeni volume dalında çalışır ve mevcut şemayı reddeder; `migrate` hem yeni kurulumda hem resume'da çalışır ve ikinci çalıştırmada no-op olur. Control Plane başlangıcında da varsayılan açık olan aynı runner kullanılır; böylece kök Compose ve `dotnet run` için ayrıca `psql` adımı gerekmez. Otomatik ürün kümesi `010`–`015`, `017`–`019`'dur; `003`/`004` bu kapsama girmez. Manifest varsayılan `hic` veritabanını ve sabit container/volume isimlerini kullanıyor. Yalnız `--project-name` değiştirmek bu isimleri izole etmez. Ayrıca Control Plane build’i seçilen checkout’taki Dockerfile’dan gelir.
 - Ayrılmış test stack’i zaten varsa önce Git SHA, container, ağ, volume, DB ve port eşleşmesini denetle. Yeniden oluşturma gerekiyorsa önce izole checkout, benzersiz container/ağ/volume adları, boş sentetik DB ve çakışmayan loopback portları belirlenmeli. Mevcut DB veya volume’lere şema, reset veya silme işlemi uygulama. `podman compose down -v`, `prune` ve geniş kapsamlı `up` bu akışta kullanılmaz.
 - Control Plane doğrulandıktan sonra, ilgili checkout ve ortam hazırsa EC2’de UI çalıştırmanın repo temelli örneği aşağıda. Bu, önceki oturumun birebir terminal kaydı değil. API veya UI farklı porttaysa önce doğrulanmış değerleri kullan. UI zaten açıksa ikinci Vite süreci başlatma.
 
@@ -141,7 +141,7 @@ Sentetik hesapla tarayıcıda giriş yap. Önceki testte VS Code’un iç taray�
 
 | Kontrol | Tarihsel kayıt |
 | --- | --- |
-| Ortam | `e842ff7`, izole `hic_main_e842ff_test`, ayrılmış PostgreSQL/Redis, SSM üzerinden Windows `127.0.0.1:19482`. Eski DB/volume’lere migration uygulanmadığı raporlandı. |
+| Ortam | `e842ff7`, izole `hic_main_e842ff_test`, ayrılmış PostgreSQL/Redis, SSM üzerinden Windows `127.0.0.1:19482`. Eski DB/volume’lere migration uygulanmadığı raporlandı; bu kayıt #265 öncesidir ve güncel otomatik migration davranışının doğrulaması değildir. |
 | Testler | 479 .NET ve 172 UI testi geçtiği raporlandı. Bu dosya hazırlanırken yeniden çalıştırılmadı. |
 | Tarayıcı | Giriş/çıkış, davetle kayıt ve davetin yeniden kullanımının reddi, hesap izolasyonu, kişisel görev ve konuşmalar, dashboard. |
 | Açık kalanlar | Parola sıfırlama kısmen doğrulandı. Onay kontrolü salt okunur kaldı. Mesaj geçmişi, model seçimi, ajan yönetimi ve hafıza bu testte tamamlanmış sayılmadı. |

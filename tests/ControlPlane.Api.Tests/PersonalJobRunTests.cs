@@ -44,7 +44,8 @@ public class PersonalJobRunTests
         Assert.All(JobProviderCatalog.All.Where(option => option.Availability == JobProviderAvailability.ReservedLocal),
             option => Assert.False(option.Selectable));
         Assert.DoesNotContain("api_key", PersonalJobSchema.MigrationSql, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("Not applied by Control Plane startup", PersonalJobSchema.MigrationSql, StringComparison.Ordinal);
+        Assert.Contains("Versioned product migration", PersonalJobSchema.MigrationSql, StringComparison.Ordinal);
+        Assert.DoesNotContain("Not applied by Control Plane startup", PersonalJobSchema.MigrationSql, StringComparison.Ordinal);
         Assert.All(JobProviderCatalog.All.Where(option => option.ChatCompletionsUri is not null),
             option => Assert.True(JobProviderCatalog.IsAllowlistedEndpoint(option.ChatCompletionsUri!)));
     }

@@ -1,5 +1,5 @@
--- Local password credentials — MANUAL, opt-in additive migration.
--- Never applied by Control Plane startup. Requires 010-user-identities.sql.
+-- Versioned product migration applied by the Control Plane migration runner.
+-- Requires 010-user-identities.sql.
 
 CREATE TABLE local_password_credentials (
   user_id uuid PRIMARY KEY REFERENCES user_identities(id) ON DELETE CASCADE,

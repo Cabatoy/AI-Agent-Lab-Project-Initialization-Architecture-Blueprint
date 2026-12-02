@@ -388,6 +388,8 @@ public class PasswordRecoveryBrowserTests
                     foreach (var pair in previous) Environment.SetEnvironmentVariable(pair.Key, pair.Value);
                     File.Delete(certPath);
                     File.Delete(keyPath);
+                    await db.ExecuteAsync("drop table if exists hic_operator_key_daily_usage restrict;");
+                    await db.ExecuteAsync("drop table if exists hic_personal_task_runs restrict;");
                     await db.ExecuteAsync("drop table if exists execution_plans restrict;");
                     await db.ExecuteAsync("drop table if exists hic_personal_tasks restrict;");
                     await db.ExecuteAsync("drop table if exists hic_personal_conversations restrict;");

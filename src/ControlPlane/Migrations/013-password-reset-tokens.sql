@@ -1,5 +1,5 @@
--- Password reset tokens — MANUAL, opt-in additive migration.
--- Never applied by Control Plane startup. Requires 011-local-credentials.sql.
+-- Versioned product migration applied by the Control Plane migration runner.
+-- Requires 011-local-credentials.sql.
 
 CREATE TABLE hic_password_reset_tokens (
   verifier bytea PRIMARY KEY CHECK (octet_length(verifier) = 32),
