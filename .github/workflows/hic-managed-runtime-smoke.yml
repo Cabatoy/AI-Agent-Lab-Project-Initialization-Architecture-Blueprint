@@ -9,6 +9,14 @@ on:
       - 'src/ControlPlane/**'
       - 'src/WebUI/**'
       - '.github/workflows/hic-managed-runtime-smoke.yml'
+  push:
+    branches: [develop, main]
+    paths:
+      - 'deploy/hic-managed/**'
+      - 'scripts/hic-managed.ps1'
+      - 'src/ControlPlane/**'
+      - 'src/WebUI/**'
+      - '.github/workflows/hic-managed-runtime-smoke.yml'
   workflow_dispatch:
 
 permissions:

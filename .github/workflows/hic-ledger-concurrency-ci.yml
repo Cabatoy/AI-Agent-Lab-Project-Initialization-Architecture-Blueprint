@@ -2,7 +2,15 @@ name: HIC Native Run Claim Concurrency CI
 
 on:
   pull_request:
-    branches: [develop]
+    branches: [develop, main]
+    paths:
+      - '.github/workflows/hic-ledger-concurrency-ci.yml'
+      - 'tests/security-contracts/**'
+      - '**/Migrations/003-native-run-approval-ledger.sql'
+      - '**/Migrations/002-execution-ownership.sql'
+      - 'deploy/hic-managed/migrations/**'
+  push:
+    branches: [develop, main]
     paths:
       - '.github/workflows/hic-ledger-concurrency-ci.yml'
       - 'tests/security-contracts/**'

@@ -2,7 +2,14 @@ name: HIC Native Ledger Crash Durability CI
 
 on:
   pull_request:
-    branches: [develop]
+    branches: [develop, main]
+    paths:
+      - '.github/workflows/hic-ledger-crash-ci.yml'
+      - 'tests/security-contracts/native-ledger-crash*'
+      - '**/Migrations/003-native-run-approval-ledger.sql'
+      - 'deploy/hic-managed/migrations/**'
+  push:
+    branches: [develop, main]
     paths:
       - '.github/workflows/hic-ledger-crash-ci.yml'
       - 'tests/security-contracts/native-ledger-crash*'

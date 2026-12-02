@@ -13,7 +13,7 @@ on:
       - 'tests/security-contracts/test_hic_runtime_guard.py'
       - '.github/workflows/hic-runtime-boundary-ci.yml'
   push:
-    branches: [main]
+    branches: [develop, main]
     paths:
       - 'src/**'
       - 'agent-lab/**'

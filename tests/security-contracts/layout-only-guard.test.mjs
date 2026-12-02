@@ -200,14 +200,31 @@ test('actual shell guard blocks the protected PR and dispatch, including missing
   }
 });
 
-test('repository workflows cannot trigger on push or invoke an unguarded ledger entry point', () => {
+test('repository workflows preserve scoped ledger entry points and required trigger coverage', () => {
   const workflowDir = path.join(root, '.github', 'workflows');
   const expectedEvents = new Map([
-    ...[...workflows.keys()].map((file) => [file, ['pull_request', 'workflow_dispatch']]),
-    ['hic-control-plane-ui-ci.yml', ['pull_request']],
-    ['hic-managed-runtime-smoke.yml', ['pull_request', 'workflow_dispatch']],
-    ['hic-runtime-boundary-ci.yml', ['pull_request', 'workflow_dispatch']],
+    ['hic-cgroup-stress-evidence.yml', ['push', 'workflow_dispatch']],
+    ['hic-cold-start-mock.yml', ['pull_request', 'push', 'workflow_dispatch']],
+    ['hic-control-plane-ui-ci.yml', ['pull_request', 'push', 'workflow_dispatch']],
+    ['hic-portability-contracts.yml', ['pull_request', 'push', 'workflow_dispatch']],
+    ['hic-shared-coordination.yml', ['pull_request', 'push', 'workflow_dispatch']],
+    ...[...workflows.keys()].map((file) => [file, ['pull_request', 'push', 'workflow_dispatch']]),
+    ['hic-managed-runtime-smoke.yml', ['pull_request', 'push', 'workflow_dispatch']],
+    ['hic-runtime-boundary-ci.yml', ['pull_request', 'push', 'workflow_dispatch']],
     ['hic-layout-only-ci.yml', ['workflow_call']],
+  ]);
+  const expectedBranches = new Map([
+    ['hic-cgroup-stress-evidence.yml', { push: ['experiment/hic-cgroup-stress-evidence'] }],
+    ['hic-cold-start-mock.yml', { pull_request: ['develop', 'main'], push: ['develop', 'main'] }],
+    ['hic-control-plane-ui-ci.yml', { pull_request: ['develop', 'main'], push: ['develop', 'main'] }],
+    ['hic-portability-contracts.yml', { pull_request: ['develop', 'main'], push: ['develop', 'main'] }],
+    ['hic-shared-coordination.yml', { pull_request: null, push: ['develop', 'main'] }],
+    ['hic-ledger-concurrency-ci.yml', { pull_request: ['develop', 'main'], push: ['develop', 'main'] }],
+    ['hic-ledger-crash-ci.yml', { pull_request: ['develop', 'main'], push: ['develop', 'main'] }],
+    ['hic-ledger-races-ci.yml', { pull_request: ['develop', 'main'], push: ['develop', 'main'] }],
+    ['hic-managed-runtime-smoke.yml', { pull_request: ['develop', 'main'], push: ['develop', 'main'] }],
+    ['hic-native-ledger-ci.yml', { pull_request: ['develop'], push: ['develop'] }],
+    ['hic-runtime-boundary-ci.yml', { pull_request: ['develop', 'main'], push: ['develop', 'main'] }],
   ]);
   const actual = readdirSync(workflowDir).filter((file) => file.endsWith('.yml')).sort();
   assert.deepEqual(actual, [...expectedEvents.keys()].sort());
@@ -216,7 +233,30 @@ test('repository workflows cannot trigger on push or invoke an unguarded ledger 
     const on = /^on:\s*\n([\s\S]*?)(?=^[a-z][a-z-]*:\s*$)/m.exec(text);
     assert.ok(on, `${file}: missing event block`);
     const events = [...on[1].matchAll(/^  ([a-z_]+):\s*$/gm)].map((match) => match[1]);
-    assert.deepEqual(events, expectedEvents.get(file), `${file}: unexpected event`);
+    assert.deepEqual(events.sort(), expectedEvents.get(file).sort(), `${file}: unexpected event`);
+    for (const [event, expected] of Object.entries(expectedBranches.get(file) ?? {})) {
+      const eventStart = on[1].search(new RegExp(`^  ${event}:`, 'm'));
+      assert.notEqual(eventStart, -1, `${file}: missing ${event} event`);
+      const eventContentStart = on[1].indexOf('\n', eventStart) + 1;
+      const eventContent = on[1].slice(eventContentStart);
+      const nextEvent = eventContent.search(/^  [a-z_]+:\s*$/m);
+      const eventBlock = nextEvent === -1 ? eventContent : eventContent.slice(0, nextEvent);
+      const branchSection = eventBlock.split(/^    paths:/m)[0];
+      const inline = /branches:\s*\[([^\]]*)\]/.exec(branchSection);
+      const branches = inline
+        ? inline[1].split(',').map((branch) => branch.trim())
+        : [...branchSection.matchAll(/^\s+- ([^\s#]+)\s*$/gm)].map((match) => match[1]);
+      if (expected === null) {
+        assert.deepEqual(branches, [], `${file}: ${event} must remain unfiltered by branch`);
+      } else {
+        for (const branch of expected) {
+          assert.ok(branches.includes(branch), `${file}: ${event} must include ${branch}`);
+        }
+        if (file === 'hic-native-ledger-ci.yml' || event === 'push' || file === 'hic-cgroup-stress-evidence.yml') {
+          assert.deepEqual(branches, expected, `${file}: unexpected ${event} branch`);
+        }
+      }
+    }
     if (!workflows.has(file)) {
       assert.doesNotMatch(text, /003-native-run-approval-ledger\.sql|native-ledger-(concurrency|crash|races)\.(sh|py)/);
     }

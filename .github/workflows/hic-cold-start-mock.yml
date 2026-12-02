@@ -3,6 +3,7 @@ name: HIC Cold-Start Handover Mock
 on:
   pull_request:
     branches:
+      - develop
       - main
       - docs/platform-neutral-bootstrap
       - codex/243-portable-handover-policy
@@ -15,7 +16,7 @@ on:
       - 'tests/portable_dev_cold_start_tests.py'
       - '.github/workflows/hic-cold-start-mock.yml'
   push:
-    branches: [main]
+    branches: [develop, main]
     paths:
       - 'tools/portable-dev/cold_start_mock.py'
       - 'tools/portable-dev/COLD_START.md'

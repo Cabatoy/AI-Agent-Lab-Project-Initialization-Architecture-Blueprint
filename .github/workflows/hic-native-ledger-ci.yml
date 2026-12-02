@@ -7,6 +7,12 @@ on:
       - 'src/ControlPlane/Migrations/003-native-run-approval-ledger.sql'
       - 'tests/ControlPlane.Api.Tests/sql/native-run-ledger-v3-ci.sql'
       - '.github/workflows/hic-native-ledger-ci.yml'
+  push:
+    branches: [develop]
+    paths:
+      - 'src/ControlPlane/Migrations/003-native-run-approval-ledger.sql'
+      - 'tests/ControlPlane.Api.Tests/sql/native-run-ledger-v3-ci.sql'
+      - '.github/workflows/hic-native-ledger-ci.yml'
   workflow_dispatch:
 
 permissions:

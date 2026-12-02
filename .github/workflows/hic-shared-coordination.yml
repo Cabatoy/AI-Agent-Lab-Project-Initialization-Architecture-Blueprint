@@ -14,7 +14,7 @@ on:
       - '.github/workflows/hic-shared-coordination.yml'
       - '.github/workflows/hic-portability-contracts.yml'
   push:
-    branches: [main]
+    branches: [develop, main]
     paths:
       - 'tools/portable-dev/shared/**'
       - 'tools/portable-dev/coordination.py'
