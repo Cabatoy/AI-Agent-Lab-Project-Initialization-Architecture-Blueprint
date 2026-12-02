@@ -68,6 +68,7 @@ public class PostgresFixtureSafetyTests
     [InlineData("audit-oid")]
     [InlineData("execution-oid")]
     [InlineData("version-oid")]
+    [InlineData("migration-oid")]
     [InlineData("missing")]
     public void CleanupMismatch_IsRejected(string field)
     {
@@ -82,6 +83,7 @@ public class PostgresFixtureSafetyTests
             "audit-oid" => expected with { AuditOid = 6 },
             "execution-oid" => expected with { ExecutionOid = 7 },
             "version-oid" => expected with { VersionOid = 8 },
+            "migration-oid" => expected with { MigrationOid = 9 },
             _ => null
         };
         Assert.Throws<InvalidOperationException>(() => PostgresFixtureSafety.Cleanup(expected, actual));
@@ -94,6 +96,8 @@ public class PostgresFixtureSafetyTests
         Assert.Throws<InvalidOperationException>(() => PostgresFixtureSafety.Cleanup(invalid, invalid));
         invalid = ValidFixture() with { Marker = "" };
         Assert.Throws<InvalidOperationException>(() => PostgresFixtureSafety.Cleanup(invalid, invalid));
+        invalid = ValidFixture() with { MigrationOid = 0 };
+        Assert.Throws<InvalidOperationException>(() => PostgresFixtureSafety.Cleanup(invalid, invalid));
     }
 
     private static TargetIdentity ValidTarget() =>
@@ -102,5 +106,5 @@ public class PostgresFixtureSafetyTests
 
     private static FixtureIdentity ValidFixture() =>
         new("hic_r1_" + new string('a', 32), PostgresFixtureSafety.Role,
-            "HIC:R1:fixture:" + new string('b', 32), 1, 2, 3, 4, 5);
+            "HIC:R1:fixture:" + new string('b', 32), 1, 2, 3, 4, 5, 6);
 }

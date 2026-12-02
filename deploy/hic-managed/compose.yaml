@@ -40,8 +40,8 @@ services:
   migrate:
     image: hic-managed-control-plane:local
     build:
-      context: ../../src/ControlPlane
-      dockerfile: Dockerfile
+      context: ../..
+      dockerfile: src/ControlPlane/Dockerfile
     command: ['migrate']
     environment:
       HIC_DB_PASSWORD: ${HIC_DB_PASSWORD:?HIC_DB_PASSWORD_required}
@@ -51,8 +51,8 @@ services:
   control-plane:
     image: hic-managed-control-plane:local
     build:
-      context: ../../src/ControlPlane
-      dockerfile: Dockerfile
+      context: ../..
+      dockerfile: src/ControlPlane/Dockerfile
     container_name: hic-managed-control-plane
     environment:
       ASPNETCORE_ENVIRONMENT: Development
