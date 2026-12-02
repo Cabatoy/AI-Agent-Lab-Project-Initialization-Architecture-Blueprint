@@ -74,6 +74,29 @@ public static class JobProviderCatalog
     public static bool TryGetSelectable(string? id, out JobProviderOption option) =>
         TryGet(id, out option) && option.Selectable;
 
+    public static bool IsMissingExplicitSelection(string? providerId) =>
+        string.IsNullOrWhiteSpace(providerId) ||
+        string.Equals(providerId.Trim(), "disabled", StringComparison.OrdinalIgnoreCase);
+
+    public static bool TryAdmit(string? providerId, out JobProviderOption option, out string errorCode)
+    {
+        option = null!;
+        if (IsMissingExplicitSelection(providerId))
+        {
+            errorCode = "provider-required";
+            return false;
+        }
+
+        if (!TryGetSelectable(providerId, out option))
+        {
+            errorCode = "provider-not-selectable";
+            return false;
+        }
+
+        errorCode = "";
+        return true;
+    }
+
     public static bool IsAcceptableHostedKey(string? apiKey)
     {
         if (string.IsNullOrEmpty(apiKey) || apiKey.Length < 16 || apiKey.Length > 512)
@@ -113,12 +136,12 @@ public static class JobProviderCatalog
         return $"HIC_OFFLINE_PROVIDER_OK\nsha256={hash}";
     }
 
-    public static string NormalizeError(string? errorCode) => errorCode switch
-    {
+    public static bool IsFixedError(string? errorCode) => errorCode is
         "provider-required" or "provider-not-selectable" or "provider-key-rejected" or "provider-rate-limited"
-            or "provider-empty-output" or "provider-request-failed" => errorCode,
-        _ => "provider-request-failed"
-    };
+        or "provider-empty-output" or "provider-request-failed";
+
+    public static string NormalizeError(string? errorCode) =>
+        IsFixedError(errorCode) ? errorCode! : "provider-request-failed";
 
     private static JobProviderOption Hosted(string id, string displayName, string model, string url, string limitNote)
     {

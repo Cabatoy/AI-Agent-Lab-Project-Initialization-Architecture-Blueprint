@@ -10,7 +10,6 @@ export function PersonalTasks({ onSessionEnded }: { onSessionEnded: () => void }
   const [providers, setProviders] = useState<PersonalProvider[] | null>(null);
   const [runs, setRuns] = useState<PersonalJobRun[]>([]);
   const [providerId, setProviderId] = useState('');
-  const [apiKey, setApiKey] = useState('');
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -60,7 +59,6 @@ export function PersonalTasks({ onSessionEnded }: { onSessionEnded: () => void }
     setProviders(null);
     setRuns([]);
     setProviderId('');
-    setApiKey('');
     setError(null);
     try {
       const task = await api.personalTaskDetail(id);
@@ -115,12 +113,10 @@ export function PersonalTasks({ onSessionEnded }: { onSessionEnded: () => void }
       setError('Choose a provider before running this job.');
       return;
     }
-    const key = apiKey;
-    setApiKey('');
     setRunning(true);
     setError(null);
     try {
-      const started = await api.startPersonalJob(detail.id, selected.id, selected.requiresKey ? key : undefined);
+      const started = await api.startPersonalJob(detail.id, selected.id);
       if (!alive.current) return;
       setRuns(current => [started, ...current.filter(item => item.id !== started.id)]);
     } catch (reason) {
@@ -132,7 +128,7 @@ export function PersonalTasks({ onSessionEnded }: { onSessionEnded: () => void }
 
   return <section className="personal-tasks" aria-labelledby="personal-tasks-title">
     <h2 id="personal-tasks-title">Personal tasks</h2>
-    <p className="muted">Private work for this account. Choose a free hosted provider and run the task. The provider key is used for that request and is not stored. Local models stay unavailable until phase 2.</p>
+    <p className="muted">Private work for this account. Choose a free hosted provider and the Worker runs it. The browser does not send a provider key. Local models stay unavailable until phase 2.</p>
     <form className="auth-form" onSubmit={create}>
       <label htmlFor="personal-title">Task title</label>
       <input id="personal-title" required maxLength={200} value={title} onChange={event => setTitle(event.target.value)} />
@@ -153,25 +149,20 @@ export function PersonalTasks({ onSessionEnded }: { onSessionEnded: () => void }
       <p className="muted">{runs[0] ? `${runs[0].status} · ${runs[0].providerId}` : 'Not run yet'}</p>
       {providers && <form className="auth-form" onSubmit={run}>
         <label htmlFor="personal-provider">Provider</label>
-        <select id="personal-provider" value={providerId} onChange={event => { setProviderId(event.target.value); setApiKey(''); }}>
+        <select id="personal-provider" value={providerId} onChange={event => setProviderId(event.target.value)}>
           <option value="">Choose a provider</option>
           {listedProviders(providers).map(provider => <option key={provider.id} value={provider.id} disabled={!provider.selectable}>
             {provider.displayName}{provider.selectable ? '' : ' — phase 2'}
           </option>)}
         </select>
-        {selected && <p className="muted small">{selected.limitNote}{selected.endpointHost ? ` Key is sent only to ${selected.endpointHost}.` : ''}</p>}
-        {selected?.requiresKey && <>
-          <label htmlFor="personal-provider-key">Provider key</label>
-          <input id="personal-provider-key" type="password" autoComplete="off" value={apiKey}
-            onChange={event => setApiKey(event.target.value)} />
-        </>}
+        {selected && <p className="muted small">{selected.limitNote} The browser does not send a provider key.</p>}
         <button className="primary" type="submit" disabled={running || selected?.availability !== 'hosted-free' || !selected.selectable}>
           {running ? 'Running…' : 'Run with selected provider'}
         </button>
       </form>}
       {runs[0]?.output && <p className="preserve">{runs[0].output}</p>}
       {runs[0]?.errorCode && <p className="auth-error" role="alert">{runs[0].errorCode}</p>}
-      <button className="text-button" type="button" onClick={() => { detailSequence.current++; setDetail(null); setApiKey(''); }}>Close personal task</button>
+      <button className="text-button" type="button" onClick={() => { detailSequence.current++; setDetail(null); }}>Close personal task</button>
     </article>}
   </section>;
 }

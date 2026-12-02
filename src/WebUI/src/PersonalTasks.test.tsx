@@ -106,8 +106,8 @@ it('runs only after an explicit hosted choice and keeps phase 2 providers disabl
     { id: 'local-ollama', displayName: 'Ollama (local)', availability: 'reserved-local', selectable: false, requiresKey: false, defaultModel: null, endpointHost: null, limitNote: 'Phase 2.' },
   ];
   const run = {
-    id: 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', taskId: task.id, providerId: 'groq', status: 'Completed',
-    output: 'hosted-result-ok', errorCode: null, createdAtUtc: task.createdAtUtc, completedAtUtc: task.createdAtUtc,
+    id: 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', taskId: task.id, providerId: 'groq', status: 'Executing',
+    output: null, errorCode: null, createdAtUtc: task.createdAtUtc, completedAtUtc: null,
   };
   vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request, options?: RequestInit) => {
     const url = String(input);
@@ -119,7 +119,7 @@ it('runs only after an explicit hosted choice and keeps phase 2 providers disabl
     if (url === `/api/personal/tasks/${task.id}`) return Response.json(task);
     if (url === '/api/personal/providers') return Response.json(providers);
     if (url === `/api/personal/tasks/${task.id}/runs` && options?.method === 'POST') {
-      expect(JSON.parse(String(options.body))).toEqual({ providerId: 'groq', apiKey: 'synthetic-provider-key' });
+      expect(JSON.parse(String(options.body))).toEqual({ providerId: 'groq' });
       expect(options.headers).toMatchObject({ 'X-HIC-CSRF': 'csrf-token' });
       return Response.json(run, { status: 201 });
     }
@@ -136,9 +136,8 @@ it('runs only after an explicit hosted choice and keeps phase 2 providers disabl
   expect(screen.queryByRole('option', { name: 'Offline verification' })).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Run with selected provider' })).toBeDisabled();
   fireEvent.change(provider, { target: { value: 'groq' } });
-  fireEvent.change(screen.getByLabelText('Provider key'), { target: { value: 'synthetic-provider-key' } });
+  expect(screen.getByText('Free hosted quota is on the provider account page. The browser does not send a provider key.')).toBeInTheDocument();
+  expect(screen.queryByLabelText('Provider key')).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Run with selected provider' }));
-  expect(await screen.findByText('hosted-result-ok')).toBeInTheDocument();
-  expect(screen.getByText('Completed · groq')).toBeInTheDocument();
-  expect(screen.getByLabelText('Provider key')).toHaveValue('');
+  expect(await screen.findByText('Executing · groq')).toBeInTheDocument();
 });

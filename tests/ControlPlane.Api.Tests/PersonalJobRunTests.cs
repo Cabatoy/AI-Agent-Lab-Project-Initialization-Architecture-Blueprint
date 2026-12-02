@@ -2,7 +2,9 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Text;
+using System.Text.Json;
 using Dapper;
+using Microsoft.Extensions.Logging;
 using Hic.JobProviders;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication;
@@ -197,11 +199,14 @@ public class PersonalJobRunTests
                 await sessions.CreateAsync(ownerSession, owner.Id, DateTime.UtcNow.AddMinutes(10));
                 await sessions.CreateAsync(otherSession, other.Id, DateTime.UtcNow.AddMinutes(10));
                 const string key = "synthetic-provider-key";
-                using var handler = new StubHandler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                var calls = 0;
+                var queue = new MemoryQueue();
+                using var handler = new StubHandler((_, _) =>
                 {
-                    Content = new StringContent("{\"choices\":[{\"message\":{\"content\":\"hosted-result-ok\"}}]}", Encoding.UTF8, "application/json")
-                }));
-                await using var app = await StartApp(cs, sessions, new JobProviderClient(handler));
+                    calls++;
+                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
+                });
+                await using var app = await StartApp(cs, sessions, new JobProviderClient(handler), queue);
                 using var ownerClient = await SignIn(app, owner.Id, ownerSession);
                 using var otherClient = await SignIn(app, other.Id, otherSession);
 
@@ -221,21 +226,42 @@ public class PersonalJobRunTests
                 Assert.StartsWith("HIC_OFFLINE_PROVIDER_OK", offline.Output, StringComparison.Ordinal);
                 Assert.Equal(HttpStatusCode.NotFound, (await otherClient.GetAsync($"/personal/tasks/{taskId}/runs")).StatusCode);
                 Assert.Equal(HttpStatusCode.BadRequest,
-                    (await ownerClient.PostAsJsonAsync($"/personal/tasks/{taskId}/runs", new { providerId = "groq" })).StatusCode);
-                Assert.Equal(HttpStatusCode.BadRequest,
                     (await ownerClient.PostAsJsonAsync($"/personal/tasks/{taskId}/runs", new { providerId = "local-ollama" })).StatusCode);
+                foreach (var missingProvider in new[] { "disabled", "DISABLED" })
+                {
+                    var disabled = await ownerClient.PostAsJsonAsync($"/personal/tasks/{taskId}/runs", new { providerId = missingProvider });
+                    Assert.Equal(HttpStatusCode.BadRequest, disabled.StatusCode);
+                    Assert.Contains("provider-required", await disabled.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+                }
 
-                var hosted = await ownerClient.PostAsJsonAsync($"/personal/tasks/{taskId}/runs",
+                var queued = await ownerClient.PostAsJsonAsync($"/personal/tasks/{taskId}/runs", new { providerId = "groq" });
+                Assert.Equal(HttpStatusCode.Created, queued.StatusCode);
+                var executing = await queued.Content.ReadFromJsonAsync<PersonalJobRun>();
+                Assert.NotNull(executing);
+                Assert.Equal("Executing", executing.Status);
+                Assert.Equal("groq", executing.ProviderId);
+                var payload = Assert.Single(queue.Payloads);
+                using (var document = JsonDocument.Parse(payload))
+                {
+                    Assert.Equal("groq", document.RootElement.GetProperty("providerId").GetString());
+                    Assert.DoesNotContain(document.RootElement.EnumerateObject(),
+                        property => property.Name.Contains("key", StringComparison.OrdinalIgnoreCase));
+                }
+                Assert.DoesNotContain(key, payload, StringComparison.Ordinal);
+
+                var leaked = await ownerClient.PostAsJsonAsync($"/personal/tasks/{taskId}/runs",
                     new { providerId = "groq", apiKey = key });
-                Assert.Equal(HttpStatusCode.Created, hosted.StatusCode);
-                var hostedRun = await hosted.Content.ReadFromJsonAsync<PersonalJobRun>();
-                Assert.Equal("hosted-result-ok", hostedRun!.Output);
+                Assert.Equal(HttpStatusCode.BadRequest, leaked.StatusCode);
+                var leakedBody = await leaked.Content.ReadAsStringAsync();
+                Assert.Contains("provider-key-rejected", leakedBody, StringComparison.Ordinal);
+                Assert.DoesNotContain(key, leakedBody, StringComparison.Ordinal);
+                Assert.Single(queue.Payloads);
+                Assert.Equal(0, calls);
                 var persisted = await db.QuerySingleAsync<string>("""
-                    select coalesce(provider_id, '') || coalesce(status, '') || coalesce(output_text, '') || coalesce(error_code, '')
-                    from hic_personal_task_runs where id = @id;
-                    """, new { id = hostedRun.Id });
+                    select coalesce(string_agg(coalesce(provider_id, '') || coalesce(status, '') || coalesce(output_text, '') || coalesce(error_code, ''), ''), '')
+                    from hic_personal_task_runs;
+                    """);
                 Assert.DoesNotContain(key, persisted, StringComparison.Ordinal);
-                Assert.DoesNotContain(key, hostedRun.Output, StringComparison.Ordinal);
             }
             finally
             {
@@ -247,10 +273,129 @@ public class PersonalJobRunTests
         });
     }
 
-    private static async Task<WebApplication> StartApp(string connectionString, HicUserSessionStore sessions, IJobProviderClient client)
+    [PostgresFact]
+    public async Task QueuedHostedRun_KeepsTheKeyOutOfRedisPostgresAndLogs()
+    {
+        const string key = "synthetic-provider-key";
+        const string modelKey = "model-provider-key-sentinel";
+        await TaskTransitionPostgresTests.WithDatabase(async (cs, db, _) =>
+        {
+            try
+            {
+                await db.ExecuteAsync(UserIdentitySchema.MigrationSql);
+                await db.ExecuteAsync(HicUserSessionSchema.MigrationSql);
+                await db.ExecuteAsync(PersonalTaskSchema.MigrationSql);
+                await db.ExecuteAsync(PersonalJobSchema.MigrationSql);
+                var owner = Assert.IsType<UserIdentity>((await UserIdentityStore.CreateAsync(cs, "alice@example.test", "alice")).Identity);
+                var taskId = Guid.NewGuid();
+                await db.ExecuteAsync("""
+                    insert into hic_personal_tasks (id, owner_user_id, title, description, created_at_utc)
+                    values (@taskId, @ownerId, 'Fix login', 'Cover the form.', now());
+                    """, new { taskId, ownerId = owner.Id });
+                var sessions = new HicUserSessionStore(cs);
+                var ownerSession = Guid.NewGuid();
+                await sessions.CreateAsync(ownerSession, owner.Id, DateTime.UtcNow.AddMinutes(10));
+                var queue = new MemoryQueue();
+                var logs = new List<string>();
+                await using var app = await StartApp(cs, sessions, new JobProviderClient(new StubHandler((_, _) =>
+                    throw new InvalidOperationException("control plane called the provider"))), queue, logs);
+                using var ownerClient = await SignIn(app, owner.Id, ownerSession);
+
+                var leaked = await ownerClient.PostAsJsonAsync($"/personal/tasks/{taskId}/runs", new { providerId = "groq", apiKey = key });
+                Assert.Equal(HttpStatusCode.BadRequest, leaked.StatusCode);
+                Assert.DoesNotContain(key, await leaked.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+                Assert.Empty(queue.Payloads);
+
+                var queued = await ownerClient.PostAsJsonAsync($"/personal/tasks/{taskId}/runs", new { providerId = "groq" });
+                Assert.Equal(HttpStatusCode.Created, queued.StatusCode);
+                var payload = Assert.Single(queue.Payloads);
+                Assert.DoesNotContain(key, payload, StringComparison.Ordinal);
+                Assert.DoesNotContain(modelKey, payload, StringComparison.Ordinal);
+                Assert.DoesNotContain("apiKey", payload, StringComparison.OrdinalIgnoreCase);
+
+                var providerBodies = new List<string>();
+                var keys = new MutableKeys { Value = key };
+                var personal = new PersonalJobWorker(new JobProviderClient(new StubHandler(async (request, token) =>
+                {
+                    Assert.Equal(JobProviderCatalog.All.Single(option => option.Id == "groq").ChatCompletionsUri, request.RequestUri);
+                    Assert.Equal(key, request.Headers.Authorization?.Parameter);
+                    providerBodies.Add(await request.Content!.ReadAsStringAsync(token));
+                    return new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent("{\"choices\":[{\"message\":{\"content\":\"hosted-result-ok\"}}]}", Encoding.UTF8, "application/json")
+                    };
+                })), keys);
+                var workerLogs = new List<string>();
+                var address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
+                var worker = new Worker(new CollectingLogger<Worker>(workerLogs), new ExplodingModel(), personal,
+                    new ModelOptions("ollama", "http://127.0.0.1:11434", "llama3", modelKey, 30), address);
+                using var workerHttp = new HttpClient();
+                await worker.ProcessPersonalJobAsync(workerHttp, payload, CancellationToken.None);
+
+                keys.Value = null;
+                var missing = await ownerClient.PostAsJsonAsync($"/personal/tasks/{taskId}/runs", new { providerId = "groq" });
+                Assert.Equal(HttpStatusCode.Created, missing.StatusCode);
+                await worker.ProcessPersonalJobAsync(workerHttp, Assert.Single(queue.Payloads.Skip(1)), CancellationToken.None);
+                foreach (var providerId in new[] { "", "disabled", "DISABLED" })
+                {
+                    var rejected = await ownerClient.PostAsJsonAsync($"/personal/tasks/{taskId}/runs", new { providerId });
+                    Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
+                    Assert.Contains("provider-required", await rejected.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+                }
+
+                Assert.Equal(2, queue.Payloads.Count);
+                Assert.All(queue.Payloads, item =>
+                {
+                    Assert.DoesNotContain(key, item, StringComparison.Ordinal);
+                    Assert.DoesNotContain(modelKey, item, StringComparison.Ordinal);
+                    Assert.Contains("\"providerId\":\"groq\"", item, StringComparison.Ordinal);
+                });
+                Assert.Single(providerBodies);
+                Assert.DoesNotContain(key, providerBodies[0], StringComparison.Ordinal);
+                Assert.DoesNotContain(modelKey, providerBodies[0], StringComparison.Ordinal);
+                Assert.DoesNotContain("11434", providerBodies[0], StringComparison.Ordinal);
+                var rows = (await db.QueryAsync<(string Status, string Output, string ErrorCode)>("""
+                    select status, coalesce(output_text, ''), coalesce(error_code, '')
+                    from hic_personal_task_runs
+                    order by created_at_utc, id;
+                    """)).ToArray();
+                Assert.Equal(2, rows.Length);
+                Assert.Contains(("Completed", "hosted-result-ok", ""), rows);
+                Assert.Contains(("Failed", "", "provider-key-rejected"), rows);
+                var stored = await db.QuerySingleAsync<string>("""
+                    select coalesce(string_agg(coalesce(t.title, '') || coalesce(t.description, '') || coalesce(r.provider_id, '') || coalesce(r.status, '') || coalesce(r.output_text, '') || coalesce(r.error_code, ''), ''), '')
+                    from hic_personal_task_runs r
+                    join hic_personal_tasks t on t.id = r.task_id;
+                    """);
+                var listed = await ownerClient.GetStringAsync($"/personal/tasks/{taskId}/runs");
+                foreach (var secret in new[] { key, modelKey })
+                {
+                    Assert.DoesNotContain(secret, stored, StringComparison.Ordinal);
+                    Assert.DoesNotContain(secret, listed, StringComparison.Ordinal);
+                    Assert.DoesNotContain(logs, line => line.Contains(secret, StringComparison.Ordinal));
+                    Assert.DoesNotContain(workerLogs, line => line.Contains(secret, StringComparison.Ordinal));
+                }
+            }
+            finally
+            {
+                await db.ExecuteAsync("drop table if exists hic_personal_task_runs restrict;");
+                await db.ExecuteAsync("drop table if exists hic_personal_tasks restrict;");
+                await db.ExecuteAsync("drop table if exists hic_user_sessions restrict;");
+                await db.ExecuteAsync("drop table if exists user_identities restrict;");
+            }
+        });
+    }
+
+    private static async Task<WebApplication> StartApp(string connectionString, HicUserSessionStore sessions, IJobProviderClient client, IPersonalJobQueue? queue = null, List<string>? logs = null)
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
+        if (logs is not null)
+        {
+            builder.Logging.ClearProviders();
+            builder.Logging.SetMinimumLevel(LogLevel.Trace);
+            builder.Logging.AddProvider(new CollectingLoggerProvider(logs));
+        }
         builder.Services.AddAntiforgery(options => options.HeaderName = HicUserSession.CsrfHeaderName);
         builder.Services.AddAuthentication(HicUserSession.Scheme).AddCookie(HicUserSession.Scheme, options =>
         {
@@ -283,7 +428,7 @@ public class PersonalJobRunTests
         });
         app.MapGet("/csrf", (HttpContext context, IAntiforgery antiforgery) =>
             Results.Ok(new { token = antiforgery.GetAndStoreTokens(context).RequestToken }));
-        PersonalJobEndpoints.Map(app, connectionString, "https://hic.example.test", client);
+        PersonalJobEndpoints.Map(app, connectionString, "https://hic.example.test", client, queue);
         await app.StartAsync();
         return app;
     }
@@ -300,6 +445,52 @@ public class PersonalJobRunTests
     }
 
     private sealed record CsrfResult(string Token);
+
+    private sealed class MemoryQueue : IPersonalJobQueue
+    {
+        internal List<string> Payloads { get; } = [];
+        public Task EnqueueAsync(string payload, CancellationToken cancellationToken)
+        {
+            Payloads.Add(payload);
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class MutableKeys : IJobProviderKeySource
+    {
+        internal string? Value { get; set; }
+        public string? Resolve(string providerId) => Value;
+    }
+
+    private sealed class ExplodingModel : IModelClient
+    {
+        public Task<ModelResult> GenerateAsync(string prompt, CancellationToken cancellationToken) =>
+            throw new InvalidOperationException("MODEL_PROVIDER must not execute a selected personal job.");
+    }
+
+    private sealed class CollectingLoggerProvider(List<string> lines) : ILoggerProvider
+    {
+        public ILogger CreateLogger(string categoryName) => new CollectingLogger<string>(lines);
+        public void Dispose() { }
+    }
+
+    private sealed class CollectingLogger<T>(List<string> lines) : ILogger<T>
+    {
+        public IDisposable BeginScope<TState>(TState state) where TState : notnull => NullScope.Instance;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            lines.Add(formatter(state, exception));
+            if (exception is not null)
+                lines.Add(exception.ToString());
+        }
+
+        private sealed class NullScope : IDisposable
+        {
+            internal static readonly NullScope Instance = new();
+            public void Dispose() { }
+        }
+    }
 
     private sealed class MemoryJobStore : IPersonalJobStore
     {
