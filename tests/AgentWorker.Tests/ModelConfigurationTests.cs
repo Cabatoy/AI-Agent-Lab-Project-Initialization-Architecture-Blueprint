@@ -342,6 +342,7 @@ public class ModelConfigurationTests
             await server;
             Assert.False(result.Success);
             Assert.Single(received);
+            Assert.False(listener.Pending());
             Assert.All(received, request => Assert.DoesNotContain("/unapproved", request));
         }
         finally { listener.Stop(); }
