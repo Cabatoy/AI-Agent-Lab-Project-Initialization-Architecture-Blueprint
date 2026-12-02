@@ -201,10 +201,14 @@ public class PersonalJobRunTests
                 const string key = "synthetic-provider-key";
                 var calls = 0;
                 var queue = new MemoryQueue();
-                using var handler = new StubHandler((_, _) =>
+                using var handler = new StubHandler((request, _) =>
                 {
                     calls++;
-                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
+                    Assert.Equal(key, request.Headers.Authorization?.Parameter);
+                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent("{\"choices\":[{\"message\":{\"content\":\"user-key-result\"}}]}", Encoding.UTF8, "application/json")
+                    });
                 });
                 await using var app = await StartApp(cs, sessions, new JobProviderClient(handler), queue);
                 using var ownerClient = await SignIn(app, owner.Id, ownerSession);
@@ -249,14 +253,15 @@ public class PersonalJobRunTests
                 }
                 Assert.DoesNotContain(key, payload, StringComparison.Ordinal);
 
-                var leaked = await ownerClient.PostAsJsonAsync($"/personal/tasks/{taskId}/runs",
+                var withUserKey = await ownerClient.PostAsJsonAsync($"/personal/tasks/{taskId}/runs",
                     new { providerId = "groq", apiKey = key });
-                Assert.Equal(HttpStatusCode.BadRequest, leaked.StatusCode);
-                var leakedBody = await leaked.Content.ReadAsStringAsync();
-                Assert.Contains("provider-key-rejected", leakedBody, StringComparison.Ordinal);
-                Assert.DoesNotContain(key, leakedBody, StringComparison.Ordinal);
+                Assert.Equal(HttpStatusCode.Created, withUserKey.StatusCode);
+                var userRun = await withUserKey.Content.ReadFromJsonAsync<PersonalJobRun>();
+                Assert.Equal("Completed", userRun!.Status);
+                Assert.Equal("user-key-result", userRun.Output);
+                Assert.DoesNotContain(key, await withUserKey.Content.ReadAsStringAsync(), StringComparison.Ordinal);
                 Assert.Single(queue.Payloads);
-                Assert.Equal(0, calls);
+                Assert.Equal(1, calls);
                 var persisted = await db.QuerySingleAsync<string>("""
                     select coalesce(string_agg(coalesce(provider_id, '') || coalesce(status, '') || coalesce(output_text, '') || coalesce(error_code, ''), ''), '')
                     from hic_personal_task_runs;
@@ -276,7 +281,8 @@ public class PersonalJobRunTests
     [PostgresFact]
     public async Task QueuedHostedRun_KeepsTheKeyOutOfRedisPostgresAndLogs()
     {
-        const string key = "synthetic-provider-key";
+        const string userKey = "synthetic-provider-key";
+        const string operatorKey = "operator-provider-key";
         const string modelKey = "model-provider-key-sentinel";
         await TaskTransitionPostgresTests.WithDatabase(async (cs, db, _) =>
         {
@@ -297,28 +303,40 @@ public class PersonalJobRunTests
                 await sessions.CreateAsync(ownerSession, owner.Id, DateTime.UtcNow.AddMinutes(10));
                 var queue = new MemoryQueue();
                 var logs = new List<string>();
-                await using var app = await StartApp(cs, sessions, new JobProviderClient(new StubHandler((_, _) =>
-                    throw new InvalidOperationException("control plane called the provider"))), queue, logs);
+                await using var app = await StartApp(cs, sessions, new JobProviderClient(new StubHandler((request, _) =>
+                {
+                    Assert.Equal(userKey, request.Headers.Authorization?.Parameter);
+                    Assert.NotEqual(operatorKey, request.Headers.Authorization?.Parameter);
+                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent("{\"choices\":[{\"message\":{\"content\":\"user-key-result\"}}]}", Encoding.UTF8, "application/json")
+                    });
+                })), queue, logs);
                 using var ownerClient = await SignIn(app, owner.Id, ownerSession);
 
-                var leaked = await ownerClient.PostAsJsonAsync($"/personal/tasks/{taskId}/runs", new { providerId = "groq", apiKey = key });
-                Assert.Equal(HttpStatusCode.BadRequest, leaked.StatusCode);
-                Assert.DoesNotContain(key, await leaked.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+                var withUserKey = await ownerClient.PostAsJsonAsync($"/personal/tasks/{taskId}/runs", new { providerId = "groq", apiKey = userKey });
+                Assert.Equal(HttpStatusCode.Created, withUserKey.StatusCode);
+                var userRun = await withUserKey.Content.ReadFromJsonAsync<PersonalJobRun>();
+                Assert.Equal("Completed", userRun!.Status);
+                Assert.Equal("user-key-result", userRun.Output);
+                Assert.DoesNotContain(userKey, await withUserKey.Content.ReadAsStringAsync(), StringComparison.Ordinal);
                 Assert.Empty(queue.Payloads);
 
                 var queued = await ownerClient.PostAsJsonAsync($"/personal/tasks/{taskId}/runs", new { providerId = "groq" });
                 Assert.Equal(HttpStatusCode.Created, queued.StatusCode);
                 var payload = Assert.Single(queue.Payloads);
-                Assert.DoesNotContain(key, payload, StringComparison.Ordinal);
+                Assert.DoesNotContain(userKey, payload, StringComparison.Ordinal);
+                Assert.DoesNotContain(operatorKey, payload, StringComparison.Ordinal);
                 Assert.DoesNotContain(modelKey, payload, StringComparison.Ordinal);
                 Assert.DoesNotContain("apiKey", payload, StringComparison.OrdinalIgnoreCase);
 
                 var providerBodies = new List<string>();
-                var keys = new MutableKeys { Value = key };
+                var keys = new MutableKeys { Value = operatorKey };
                 var personal = new PersonalJobWorker(new JobProviderClient(new StubHandler(async (request, token) =>
                 {
                     Assert.Equal(JobProviderCatalog.All.Single(option => option.Id == "groq").ChatCompletionsUri, request.RequestUri);
-                    Assert.Equal(key, request.Headers.Authorization?.Parameter);
+                    Assert.Equal(operatorKey, request.Headers.Authorization?.Parameter);
+                    Assert.NotEqual(userKey, request.Headers.Authorization?.Parameter);
                     providerBodies.Add(await request.Content!.ReadAsStringAsync(token));
                     return new HttpResponseMessage(HttpStatusCode.OK)
                     {
@@ -346,12 +364,14 @@ public class PersonalJobRunTests
                 Assert.Equal(2, queue.Payloads.Count);
                 Assert.All(queue.Payloads, item =>
                 {
-                    Assert.DoesNotContain(key, item, StringComparison.Ordinal);
+                    Assert.DoesNotContain(userKey, item, StringComparison.Ordinal);
+                    Assert.DoesNotContain(operatorKey, item, StringComparison.Ordinal);
                     Assert.DoesNotContain(modelKey, item, StringComparison.Ordinal);
                     Assert.Contains("\"providerId\":\"groq\"", item, StringComparison.Ordinal);
                 });
                 Assert.Single(providerBodies);
-                Assert.DoesNotContain(key, providerBodies[0], StringComparison.Ordinal);
+                Assert.DoesNotContain(userKey, providerBodies[0], StringComparison.Ordinal);
+                Assert.DoesNotContain(operatorKey, providerBodies[0], StringComparison.Ordinal);
                 Assert.DoesNotContain(modelKey, providerBodies[0], StringComparison.Ordinal);
                 Assert.DoesNotContain("11434", providerBodies[0], StringComparison.Ordinal);
                 var rows = (await db.QueryAsync<(string Status, string Output, string ErrorCode)>("""
@@ -359,7 +379,8 @@ public class PersonalJobRunTests
                     from hic_personal_task_runs
                     order by created_at_utc, id;
                     """)).ToArray();
-                Assert.Equal(2, rows.Length);
+                Assert.Equal(3, rows.Length);
+                Assert.Contains(("Completed", "user-key-result", ""), rows);
                 Assert.Contains(("Completed", "hosted-result-ok", ""), rows);
                 Assert.Contains(("Failed", "", "provider-key-rejected"), rows);
                 var stored = await db.QuerySingleAsync<string>("""
@@ -368,7 +389,7 @@ public class PersonalJobRunTests
                     join hic_personal_tasks t on t.id = r.task_id;
                     """);
                 var listed = await ownerClient.GetStringAsync($"/personal/tasks/{taskId}/runs");
-                foreach (var secret in new[] { key, modelKey })
+                foreach (var secret in new[] { userKey, operatorKey, modelKey })
                 {
                     Assert.DoesNotContain(secret, stored, StringComparison.Ordinal);
                     Assert.DoesNotContain(secret, listed, StringComparison.Ordinal);

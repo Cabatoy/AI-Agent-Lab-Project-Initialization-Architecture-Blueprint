@@ -119,8 +119,13 @@ it('runs only after an explicit hosted choice and keeps phase 2 providers disabl
     if (url === `/api/personal/tasks/${task.id}`) return Response.json(task);
     if (url === '/api/personal/providers') return Response.json(providers);
     if (url === `/api/personal/tasks/${task.id}/runs` && options?.method === 'POST') {
-      expect(JSON.parse(String(options.body))).toEqual({ providerId: 'groq' });
+      const body = JSON.parse(String(options.body));
       expect(options.headers).toMatchObject({ 'X-HIC-CSRF': 'csrf-token' });
+      if (body.apiKey) {
+        expect(body).toEqual({ providerId: 'groq', apiKey: 'synthetic-provider-key' });
+        return Response.json({ ...run, status: 'Completed', output: 'user-key-result', completedAtUtc: task.createdAtUtc }, { status: 201 });
+      }
+      expect(body).toEqual({ providerId: 'groq' });
       return Response.json(run, { status: 201 });
     }
     if (url === `/api/personal/tasks/${task.id}/runs`) return Response.json([]);
@@ -136,8 +141,13 @@ it('runs only after an explicit hosted choice and keeps phase 2 providers disabl
   expect(screen.queryByRole('option', { name: 'Offline verification' })).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Run with selected provider' })).toBeDisabled();
   fireEvent.change(provider, { target: { value: 'groq' } });
-  expect(screen.getByText('Free hosted quota is on the provider account page. The browser does not send a provider key.')).toBeInTheDocument();
-  expect(screen.queryByLabelText('Provider key')).not.toBeInTheDocument();
+  const keyField = screen.getByLabelText('Provider key');
+  expect(keyField).toHaveAttribute('type', 'password');
+  expect(keyField).toHaveAttribute('autocomplete', 'off');
   fireEvent.click(screen.getByRole('button', { name: 'Run with selected provider' }));
   expect(await screen.findByText('Executing · groq')).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText('Provider key'), { target: { value: 'synthetic-provider-key' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Run with selected provider' }));
+  expect(await screen.findByText('user-key-result')).toBeInTheDocument();
+  expect(screen.getByLabelText('Provider key')).toHaveValue('');
 });

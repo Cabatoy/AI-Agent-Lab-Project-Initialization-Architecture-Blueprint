@@ -135,7 +135,8 @@ internal static class PersonalJobEndpoints
                 return Results.BadRequest();
             if (!JobProviderCatalog.TryAdmit(request.ProviderId, out var option, out var admissionError))
                 return Results.BadRequest(new { error = admissionError });
-            if (request.ApiKey is not null)
+            var suppliedKey = string.IsNullOrWhiteSpace(request.ApiKey) ? null : request.ApiKey;
+            if (suppliedKey is not null && !JobProviderCatalog.IsAcceptableHostedKey(suppliedKey))
                 return Results.BadRequest(new { error = "provider-key-rejected" });
             if (!await store.IsReadyAsync(cancellationToken))
                 return StorageUnavailable();
@@ -146,6 +147,8 @@ internal static class PersonalJobEndpoints
             {
                 if (option.Transport == JobProviderTransport.OfflineMock)
                 {
+                    if (suppliedKey is not null)
+                        return Results.BadRequest(new { error = "provider-key-rejected" });
                     var offline = await runner.ExecuteAsync(store, userId, task, option.Id, null, cancellationToken);
                     return Results.Created($"/personal/tasks/{id}/runs/{offline.Id}", offline);
                 }
@@ -153,6 +156,11 @@ internal static class PersonalJobEndpoints
                 if (option.Availability != JobProviderAvailability.HostedFree ||
                     option.Transport != JobProviderTransport.OpenAiChatCompletions)
                     return Results.BadRequest(new { error = "provider-not-selectable" });
+                if (suppliedKey is not null)
+                {
+                    var direct = await runner.ExecuteAsync(store, userId, task, option.Id, suppliedKey, cancellationToken);
+                    return Results.Created($"/personal/tasks/{id}/runs/{direct.Id}", direct);
+                }
                 if (queue is null)
                     return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable, title: "Personal job worker queue is not available.");
 

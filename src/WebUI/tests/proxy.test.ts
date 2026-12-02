@@ -173,11 +173,19 @@ describe('local development proxy', () => {
       expect(received.at(-1)!.body).not.toContain(key);
     }
     received.length = 0;
-    const withKey = await fetch(`${origin}/api/personal/tasks/${created.id}/runs`, {
+    expect((await fetch(`${origin}/api/personal/tasks/${created.id}/runs`, {
       method: 'POST', headers, body: JSON.stringify({ providerId: 'groq', apiKey: key }),
+    })).status).toBe(201);
+    expect(JSON.parse(received.at(-1)!.body)).toEqual({ providerId: 'groq', apiKey: key });
+    received.length = 0;
+    const shortKey = 'short-secret';
+    const rejectedKey = await fetch(`${origin}/api/personal/tasks/${created.id}/runs`, {
+      method: 'POST', headers, body: JSON.stringify({ providerId: 'groq', apiKey: shortKey }),
     });
-    expect(withKey.status).toBe(400);
-    expect(await withKey.text()).not.toContain(key);
+    expect(rejectedKey.status).toBe(400);
+    const rejectedText = await rejectedKey.text();
+    expect(rejectedText).not.toContain(shortKey);
+    expect(rejectedText).not.toContain(key);
     const missing = await fetch(`${origin}/api/personal/tasks/${created.id}/runs`, {
       method: 'POST', headers, body: JSON.stringify({ providerId: '' }),
     });
