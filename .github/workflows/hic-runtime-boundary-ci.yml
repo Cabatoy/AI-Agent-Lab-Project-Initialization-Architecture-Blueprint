@@ -12,6 +12,17 @@ on:
       - 'tests/security-contracts/hic_runtime_guard.py'
       - 'tests/security-contracts/test_hic_runtime_guard.py'
       - '.github/workflows/hic-runtime-boundary-ci.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'agent-lab/**'
+      - 'scripts/**'
+      - 'deploy/**'
+      - 'tools/**'
+      - 'tests/security-contracts/hic_runtime_guard.py'
+      - 'tests/security-contracts/test_hic_runtime_guard.py'
+      - '.github/workflows/hic-runtime-boundary-ci.yml'
   workflow_dispatch:
 
 permissions:

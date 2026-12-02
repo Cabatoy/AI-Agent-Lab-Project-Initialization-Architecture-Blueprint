@@ -147,3 +147,7 @@ Bu birleşmenin yerel doğrulaması ayrılmış veritabanındadır. Offline komu
 Konteyner `postgres:16-alpine`, `127.0.0.1:54331`, veritabanı `hic_coord_test_ci`,
 `sslmode=verify-full`. `tests.shared_coordination_integration_tests`: 6 test,
 4.212 saniye, `OK`. Atlanan test yoktur. Konteyner komut sonunda silindi.
+
+## CI on push to main
+
+Product and contract workflows that already run for pull requests into `main` also run on `push` to `main`, with the same path filters and the same jobs. `workflow_dispatch` is unchanged. Push runs do not publish images, deploy, or use secrets that pull requests do not already use. `hic-coord:ci` stays a local image build inside the existing disposable PostgreSQL job. The retired Developer Proposal Relay workflow stays disabled and is not restored. Workflows that only target `develop`, reusable `workflow_call` layouts, and the experiment-branch cgroup probe are unchanged.
