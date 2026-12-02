@@ -1,4 +1,4 @@
--- Manual, opt-in migration for invite-based registration.
+-- Versioned product migration applied by the Control Plane migration runner.
 CREATE TABLE hic_registration_invites (
   verifier bytea PRIMARY KEY CHECK (octet_length(verifier) = 32),
   normalized_email text NOT NULL,

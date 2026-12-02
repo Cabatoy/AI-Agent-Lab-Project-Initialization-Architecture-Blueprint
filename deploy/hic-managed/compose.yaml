@@ -37,7 +37,19 @@ services:
       - ../../src/ControlPlane/Migrations:/control-plane-migrations:ro
     entrypoint: ['psql']
     command: ['-h','postgres','-U','hic','-d','hic','-v','ON_ERROR_STOP=1','--single-transaction','-f','/bootstrap/000-bootstrap-v2.sql']
+  migrate:
+    image: hic-managed-control-plane:local
+    build:
+      context: ../../src/ControlPlane
+      dockerfile: Dockerfile
+    command: ['migrate']
+    environment:
+      HIC_DB_PASSWORD: ${HIC_DB_PASSWORD:?HIC_DB_PASSWORD_required}
+    depends_on:
+      postgres:
+        condition: service_healthy
   control-plane:
+    image: hic-managed-control-plane:local
     build:
       context: ../../src/ControlPlane
       dockerfile: Dockerfile
@@ -47,6 +59,7 @@ services:
       ASPNETCORE_URLS: http://+:8080
       ConnectionStrings__Postgres: Host=postgres;Port=5432;Database=hic;Username=hic;Password=${HIC_DB_PASSWORD:?HIC_DB_PASSWORD_required}
       ConnectionStrings__Redis: redis:6379
+      DatabaseMigrations__Enabled: "${HIC_DATABASE_MIGRATIONS_ENABLED:-true}"
     ports:
       - "127.0.0.1:${HIC_CONTROL_PLANE_PORT:?HIC_CONTROL_PLANE_PORT_required}:8080"
     depends_on:
@@ -54,6 +67,8 @@ services:
         condition: service_healthy
       redis:
         condition: service_started
+      migrate:
+        condition: service_completed_successfully
 
 volumes:
   hic-managed-postgres-data:

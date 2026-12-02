@@ -1,5 +1,5 @@
--- Manual, opt-in migration. Requires 014-personal-tasks.sql.
--- Not applied by Control Plane startup. Provider credentials are not stored.
+-- Versioned product migration applied by the Control Plane migration runner.
+-- Requires 014-personal-tasks.sql. Provider credentials are not stored.
 CREATE TABLE hic_personal_task_runs (
   id uuid PRIMARY KEY,
   owner_user_id uuid NOT NULL REFERENCES user_identities(id),

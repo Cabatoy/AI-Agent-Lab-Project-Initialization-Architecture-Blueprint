@@ -2,7 +2,7 @@ name: HIC Managed Runtime CI
 
 on:
   pull_request:
-    branches: [develop]
+    branches: [develop, main]
     paths:
       - 'deploy/hic-managed/**'
       - 'scripts/hic-managed.ps1'
@@ -63,6 +63,14 @@ jobs:
           assert tasks == [], "New managed database unexpectedly already contains tasks"
           print("PASS: fresh managed PostgreSQL schema v2 + Redis + Control Plane")
           PY
+          migration_count="$(docker compose -f deploy/hic-managed/compose.yaml exec -T postgres psql -U hic -d hic -Atc 'select count(*) from schema_migrations')"
+          if [ "$migration_count" != "9" ]; then
+            echo "Expected nine product migrations, got $migration_count"
+            exit 1
+          fi
+          quota_table="$(docker compose -f deploy/hic-managed/compose.yaml exec -T postgres psql -U hic -d hic -Atc "select to_regclass('hic_operator_key_daily_usage') is not null")"
+          if [ "$quota_table" != "t" ]; then echo "Operator quota migration is missing"; exit 1; fi
+          echo "PASS: all product migrations applied, including 019; 003/004 remain excluded"
       - name: Test real Vite Command Center proxy creating a single Draft
         shell: bash
         run: |
@@ -105,6 +113,12 @@ jobs:
           if [ "$queue" != "0" ]; then echo "Unexpected worker queue after Draft creation"; exit 1; fi
           if docker compose --profile fresh-bootstrap-only -f deploy/hic-managed/compose.yaml run --rm schema-init >/tmp/schema-init-second-attempt.log 2>&1; then
             echo "Unsafe: schema initializer accepted a nonempty database"
+            exit 1
+          fi
+          docker compose -f deploy/hic-managed/compose.yaml run --rm migrate
+          migration_count="$(docker compose -f deploy/hic-managed/compose.yaml exec -T postgres psql -U hic -d hic -Atc 'select count(*) from schema_migrations')"
+          if [ "$migration_count" != "9" ]; then
+            echo "Forward migration rerun changed the ledger: $migration_count"
             exit 1
           fi
           python3 - <<'PY'

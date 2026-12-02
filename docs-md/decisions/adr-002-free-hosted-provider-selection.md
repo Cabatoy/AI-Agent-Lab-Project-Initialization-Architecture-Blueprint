@@ -22,7 +22,7 @@ Tek bir sağlayıcıyı varsayılan yapmak, kullanıcının seçimini gizler. Ye
 
 ## Sonuçlar
 
-Kişisel çalıştırma seçilen allowlist profilini kullanır. Anahtarsız çalıştırma Worker kuyruğuna yalnız sağlayıcı kimliğiyle gider. Kullanıcının girdiği anahtar kuyruğa yazılmaz; o istek Control Plane içinde biter. Günlük sayaç yalnız hesap kimliği, UTC günü ve adet bilgisini tutar; sağlayıcı anahtarı hiçbir yere yazılmaz. Şema `019-operator-key-daily-quota.sql` ile ayrıca uygulanır. Bu kayıt #243 geliştirme sözleşmelerini ve PR #244–#249 dosyalarını değiştirmez.
+Kişisel çalıştırma seçilen allowlist profilini kullanır. Anahtarsız çalıştırma Worker kuyruğuna yalnız sağlayıcı kimliğiyle gider. Kullanıcının girdiği anahtar kuyruğa yazılmaz; o istek Control Plane içinde biter. Günlük sayaç yalnız hesap kimliği, UTC günü ve adet bilgisini tutar; sağlayıcı anahtarı hiçbir yere yazılmaz. `019-operator-key-daily-quota.sql`, #265 kapsamında ürün migration'larını uygulayan sürümlü ileri-yönlü runner tarafından otomatik uygulanır; ayrı `psql` adımı gerekmez. Bu kayıt #243 geliştirme sözleşmelerini ve PR #244–#249 dosyalarını değiştirmez.
 
 ## Operatör anahtarı ve isteğe bağlı kullanıcı anahtarı
 

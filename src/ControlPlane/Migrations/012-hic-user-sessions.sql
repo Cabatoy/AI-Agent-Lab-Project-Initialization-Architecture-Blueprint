@@ -1,5 +1,5 @@
--- HIC server-side user sessions — MANUAL, opt-in additive migration.
--- Never applied by Control Plane startup. Requires 010-user-identities.sql.
+-- Versioned product migration applied by the Control Plane migration runner.
+-- Requires 010-user-identities.sql.
 
 CREATE TABLE hic_user_sessions (
   id uuid PRIMARY KEY,

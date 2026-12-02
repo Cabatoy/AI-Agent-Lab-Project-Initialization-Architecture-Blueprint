@@ -1,4 +1,5 @@
--- Manual, opt-in migration. Requires 010-user-identities.sql.
+-- Versioned product migration applied by the Control Plane migration runner.
+-- Requires 010-user-identities.sql.
 -- Stores conversation headers only; messages and model context are out of scope.
 CREATE TABLE hic_personal_conversations (
   id uuid PRIMARY KEY,

@@ -159,7 +159,7 @@ jobs:
             -c 'CREATE ROLE hic_r1_test_runner LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE;' \
             -c 'CREATE DATABASE hic_r1_tests OWNER hic_r1_test_runner;' \
             -c "COMMENT ON DATABASE hic_r1_tests IS 'HIC:R1:dedicated-integration:v1';"
-      - name: Verify all API tests with real isolated PostgreSQL
+      - name: Verify API and product migration tests with real isolated PostgreSQL
         env:
           HIC_R1_TEST_POSTGRES: 'Host=127.0.0.1;Port=25444;Database=hic_r1_tests;Username=hic_r1_test_runner'
         run: dotnet test tests/ControlPlane.Api.Tests/ControlPlane.Api.Tests.csproj -c Release
@@ -230,7 +230,7 @@ jobs:
         run: |
           docker compose -f deploy/hic-managed/compose.yaml config --quiet
           services="$(docker compose --profile fresh-bootstrap-only -f deploy/hic-managed/compose.yaml config --services | sort)"
-          expected="$(printf 'control-plane\npostgres\nredis\nschema-init')"
+          expected="$(printf 'control-plane\nmigrate\npostgres\nredis\nschema-init')"
           if [ "$services" != "$expected" ]; then
             echo "Unexpected managed services (Worker must remain absent)"
             exit 1
@@ -241,9 +241,13 @@ jobs:
           with open('/tmp/hic-managed-config.json', encoding='utf-8') as f:
               cfg = json.load(f)
           services = cfg["services"]
-          assert set(services) == {"postgres", "redis", "control-plane", "schema-init"}
+          assert set(services) == {"postgres", "redis", "control-plane", "schema-init", "migrate"}
           assert services["schema-init"]["profiles"] == ["fresh-bootstrap-only"]
           assert not services["schema-init"].get("ports")
+          assert services["migrate"]["command"] == ["migrate"]
+          assert not services["migrate"].get("ports")
+          assert services["migrate"]["depends_on"]["postgres"]["condition"] == "service_healthy"
+          assert services["control-plane"]["depends_on"]["migrate"]["condition"] == "service_completed_successfully"
           assert not services["postgres"].get("ports")
           assert not services["redis"].get("ports")
           cp_ports = services["control-plane"]["ports"]
