@@ -4,6 +4,26 @@ export type { CreateTaskInput } from './limits';
 export interface Health { status: string; service: string }
 export interface HicAccount { id: string; email: string; username: string }
 export interface PersonalTask { id: string; title: string; description: string; createdAtUtc: string }
+export interface PersonalProvider {
+  id: string;
+  displayName: string;
+  availability: 'hosted-free' | 'offline-verification' | 'reserved-local';
+  selectable: boolean;
+  requiresKey: boolean;
+  defaultModel: string | null;
+  endpointHost: string | null;
+  limitNote: string;
+}
+export interface PersonalJobRun {
+  id: string;
+  taskId: string;
+  providerId: string;
+  status: 'Executing' | 'Completed' | 'Failed';
+  output: string | null;
+  errorCode: string | null;
+  createdAtUtc: string;
+  completedAtUtc: string | null;
+}
 export interface PersonalConversation { id: string; title: string; createdAtUtc: string }
 export interface NativeWorkspaceInspection {
   action: 'workspace.inspect';
@@ -137,6 +157,16 @@ const task: Guard<Task> = (v): v is Task => object(v) && guid(v.id) && str(v.tit
   nullable(v.result) && nullable(v.errorMessage) && date(v.createdAtUtc) && date(v.updatedAtUtc);
 const personalTask: Guard<PersonalTask> = (v): v is PersonalTask => object(v) && guid(v.id) &&
   str(v.title) && str(v.description) && date(v.createdAtUtc);
+const personalProvider: Guard<PersonalProvider> = (v): v is PersonalProvider => object(v) &&
+  str(v.id) && /^[a-z0-9-]{1,40}$/.test(v.id) && str(v.displayName) &&
+  (v.availability === 'hosted-free' || v.availability === 'offline-verification' || v.availability === 'reserved-local') &&
+  typeof v.selectable === 'boolean' && typeof v.requiresKey === 'boolean' &&
+  nullable(v.defaultModel) && nullable(v.endpointHost) && str(v.limitNote) && v.limitNote.length <= 800;
+const personalJobRun: Guard<PersonalJobRun> = (v): v is PersonalJobRun => object(v) && guid(v.id) &&
+  guid(v.taskId) && str(v.providerId) &&
+  (v.status === 'Executing' || v.status === 'Completed' || v.status === 'Failed') &&
+  nullable(v.output) && nullable(v.errorCode) && date(v.createdAtUtc) &&
+  (v.completedAtUtc === null || date(v.completedAtUtc));
 const personalConversation: Guard<PersonalConversation> = (v): v is PersonalConversation => object(v) &&
   guid(v.id) && str(v.title) && date(v.createdAtUtc);
 const plan: Guard<Plan> = (v): v is Plan => object(v) && guid(v.id) && nullable(v.projectKey) &&
@@ -260,9 +290,9 @@ async function get<T>(path: string, guard: Guard<T>, timeoutMs = 8000): Promise<
 }
 
 async function authRequest(path: string, method: 'GET' | 'POST', expectedStatus: number,
-  body?: unknown, csrfToken?: string): Promise<unknown> {
+  body?: unknown, csrfToken?: string, timeoutMs = 8000): Promise<unknown> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 8000);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     let response: Response;
     try {
@@ -372,6 +402,39 @@ async function personalTaskDetail(id: string): Promise<PersonalTask> {
   if (!personalTask(result) || result.id.toLowerCase() !== id.toLowerCase())
     throw new ApiError('invalid', 'Personal task response has an unexpected format.');
   return result;
+}
+
+async function personalProviders(): Promise<PersonalProvider[]> {
+  const result = await authRequest('/personal/providers', 'GET', 200);
+  if (!list(personalProvider)(result)) throw new ApiError('invalid', 'Provider list has an unexpected format.');
+  return result;
+}
+
+async function personalJobRuns(taskId: string): Promise<PersonalJobRun[]> {
+  if (!guid(taskId)) throw new ApiError('invalid', 'Invalid personal task identifier.');
+  const result = await authRequest(`/personal/tasks/${taskId}/runs`, 'GET', 200);
+  if (!list(personalJobRun)(result) || result.some(run => run.taskId.toLowerCase() !== taskId.toLowerCase()))
+    throw new ApiError('invalid', 'Personal job list has an unexpected format.');
+  return result;
+}
+
+async function startPersonalJob(taskId: string, providerId: string, apiKey?: string): Promise<PersonalJobRun> {
+  if (!guid(taskId) || !/^[a-z0-9-]{1,40}$/.test(providerId))
+    throw new ApiError('invalid', 'Choose a listed provider.');
+  const body = providerId === 'offline-mock'
+    ? { providerId }
+    : { providerId, apiKey: requireHostedKey(apiKey) };
+  const csrf = await getCsrfToken();
+  const result = await authRequest(`/personal/tasks/${taskId}/runs`, 'POST', 201, body, csrf, 35000);
+  if (!personalJobRun(result) || result.taskId.toLowerCase() !== taskId.toLowerCase() || result.providerId !== providerId)
+    throw new ApiError('invalid', 'Personal job response has an unexpected format.');
+  return result;
+}
+
+function requireHostedKey(apiKey: string | undefined): string {
+  if (apiKey === undefined || !/^[\x21-\x7e]{16,512}$/.test(apiKey))
+    throw new ApiError('invalid', 'Enter the provider key for this request. It is not saved.');
+  return apiKey;
 }
 
 async function createPersonalTask(title: string, description: string): Promise<PersonalTask> {
@@ -512,6 +575,9 @@ export const api = {
   currentUser,
   personalTasks,
   personalTaskDetail,
+  personalProviders,
+  personalJobRuns,
+  startPersonalJob,
   personalConversations,
   personalConversationDetail,
   createPersonalConversation,

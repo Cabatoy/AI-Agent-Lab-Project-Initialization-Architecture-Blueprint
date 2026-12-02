@@ -312,6 +312,7 @@ PasswordRecoveryEndpoints.Map(app, postgresConnectionString, trustedAuthOrigin,
 RegistrationEndpoints.Map(app, postgresConnectionString, trustedAuthOrigin, builder.Configuration);
 
 PersonalTaskEndpoints.Map(app, postgresConnectionString, trustedAuthOrigin);
+PersonalJobEndpoints.Map(app, postgresConnectionString, trustedAuthOrigin);
 PersonalConversationEndpoints.Map(app, postgresConnectionString, trustedAuthOrigin);
 
 // Explicit, read-only, allowlisted diagnostics. Not a task approval or execution API.
