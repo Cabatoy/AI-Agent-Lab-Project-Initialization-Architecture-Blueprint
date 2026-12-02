@@ -50,4 +50,33 @@ internal sealed class SqlOperatorKeyQuotaStore(string connectionString)
             """, new { OwnerId = ownerId, UtcDate = utcDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), DailyLimit = dailyLimit },
             cancellationToken: cancellationToken));
     }
+
+    internal async Task RefundAsync(Guid ownerId, DateOnly utcDate, CancellationToken cancellationToken)
+    {
+        await using var connection = new NpgsqlConnection(connectionString);
+        await connection.OpenAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        var parameters = new
+        {
+            OwnerId = ownerId,
+            UtcDate = utcDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
+        };
+        var decremented = await connection.ExecuteAsync(new CommandDefinition("""
+            update hic_operator_key_daily_usage
+            set job_count = job_count - 1
+            where owner_user_id = @OwnerId
+              and usage_date_utc = cast(@UtcDate as date)
+              and job_count > 1;
+            """, parameters, transaction, cancellationToken: cancellationToken));
+        if (decremented == 0)
+        {
+            await connection.ExecuteAsync(new CommandDefinition("""
+                delete from hic_operator_key_daily_usage
+                where owner_user_id = @OwnerId
+                  and usage_date_utc = cast(@UtcDate as date)
+                  and job_count = 1;
+                """, parameters, transaction, cancellationToken: cancellationToken));
+        }
+        await transaction.CommitAsync(cancellationToken);
+    }
 }
