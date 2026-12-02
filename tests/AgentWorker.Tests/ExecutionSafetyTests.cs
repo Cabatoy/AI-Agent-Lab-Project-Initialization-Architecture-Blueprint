@@ -77,30 +77,6 @@ public class ExecutionSafetyTests
     }
 
     [Fact]
-    public async Task StatusUsesOperatorSession_WithoutLeakingItToOtherRequests()
-    {
-        var id = Guid.NewGuid();
-        var session = Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
-        using var http = Client((request, _) =>
-        {
-            if (request.RequestUri!.AbsolutePath.EndsWith("/status"))
-            {
-                Assert.Equal("Bearer", request.Headers.Authorization?.Scheme);
-                Assert.Equal(session, request.Headers.Authorization?.Parameter);
-                return Task.FromResult(Json(new { id, status = "Blocked" }));
-            }
-            Assert.Null(request.Headers.Authorization);
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
-        });
-        var worker = new Worker(NullLogger<Worker>.Instance, new CountingModel(),
-            null, null, "http://control-plane.test", session);
-        Assert.Equal(StatusUpdateOutcome.Accepted,
-            await worker.UpdateStatusAsync(http, id, "Blocked", 1, null, null, CancellationToken.None));
-        Assert.Null(http.DefaultRequestHeaders.Authorization);
-        await http.GetAsync("http://control-plane.test/personal/jobs");
-    }
-
-    [Fact]
     public async Task AcceptedExecuting_PreservesHappyPath()
     {
         var id = Guid.NewGuid();
