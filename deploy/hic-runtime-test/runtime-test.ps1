@@ -92,6 +92,12 @@ function Validate-Configuration {
         }
     }
     Assert-True ($template.services.'control-plane'.ports[0] -eq '127.0.0.1:18080:8080') 'API binding must be loopback.'
+    $cpAuth = $template.services.'control-plane'.environment
+    Assert-True ($cpAuth.HIC_WORKER_SERVICE_TOKEN -match '^[A-Za-z0-9+/]{43}=$' -and
+        $cpAuth.HIC_WORKER_SERVICE_TOKEN -eq $template.services.'agent-worker'.environment.HIC_WORKER_SERVICE_TOKEN) 'Control Plane and Worker must share the synthetic Worker service token.'
+    Assert-True ($cpAuth.HIC_LOCAL_OPERATOR_TOKEN -match '^[A-Za-z0-9+/]{43}=$' -and
+        $cpAuth.HIC_LOCAL_OPERATOR_TOKEN -ne $cpAuth.HIC_WORKER_SERVICE_TOKEN -and
+        $cpAuth.HIC_LOCAL_OPERATOR_ID -match '^[0-9a-f-]{36}$') 'Operator credentials must be distinct synthetic isolated-test values.'
     Assert-True ($template.networks.test.internal -eq $true) 'Test network must be internal.'
     Assert-True ($template.networks.test.PSObject.Properties.Name -notcontains 'external' -and $template.networks.test.PSObject.Properties.Name -notcontains 'name') 'External or explicit network names are forbidden.'
     foreach ($volume in $template.volumes.PSObject.Properties) {
@@ -573,11 +579,26 @@ if ($Action -eq 'worker') {
     Assert-True ($task.status -eq 'Draft') 'Worker validation requires the recorded Draft task; no automatic retry or cleanup.'
     Assert-True (-not $containers.ContainsKey('agent-worker') -or -not $containers['agent-worker'].State.Running) 'Worker must be stopped before queue assertion.'
     Assert-True ((Get-QueueLength 'agentlab:task-queue') -eq 0 -and (Get-QueueLength 'agentlab:task-queue:dead-letter') -eq 0) 'Unexpected queue data.'
-    Assert-True ($env:HIC_OPERATOR_SESSION_TOKEN -match '^[A-Za-z0-9+/]{43}=$') 'Haricî HIC_OPERATOR_SESSION_TOKEN operatör oturumu gereklidir.'
     Assert-ApiBinding
+    # Synthetic, isolated-network-only credentials from the validated template (never real secrets).
+    $cpEnvironment = $template.services.'control-plane'.environment
+    $workerServiceToken = $cpEnvironment.HIC_WORKER_SERVICE_TOKEN
+    # The restricted Worker credential must NOT authorize approval.
+    $serviceApprovalStatus = 0
     try {
+        $null = Invoke-WebRequest -Uri "http://127.0.0.1:$ApiPort/tasks/$id/approve" -Method Post -TimeoutSec 5 -UseBasicParsing `
+            -Headers @{ Authorization = ('Bearer ' + $workerServiceToken) } -ErrorAction Stop
+    }
+    catch { $serviceApprovalStatus = [int]$_.Exception.Response.StatusCode }
+    Assert-True ($serviceApprovalStatus -in @(401, 403)) 'The Worker service credential must not authorize task approval.'
+    Assert-True ((Invoke-Api "/tasks/$id").status -eq 'Draft') 'Rejected approval must not change the task.'
+    try {
+        $sessionResponse = Invoke-WebRequest -Uri "http://127.0.0.1:$ApiPort/local-runner/session" -Method Post -TimeoutSec 5 -UseBasicParsing `
+            -ContentType 'application/json' -Body (@{ bootstrapToken = $cpEnvironment.HIC_LOCAL_OPERATOR_TOKEN } | ConvertTo-Json)
+        $operatorSession = ($sessionResponse.Content | ConvertFrom-Json).accessToken
+        Assert-True ($operatorSession -match '^[A-Za-z0-9+/]{43}=$') 'Unexpected operator session shape.'
         $approvalResponse = Invoke-WebRequest -Uri "http://127.0.0.1:$ApiPort/tasks/$id/approve" -Method Post -TimeoutSec 5 -UseBasicParsing `
-            -Headers @{ Authorization = ('Bearer ' + $env:HIC_OPERATOR_SESSION_TOKEN) }
+            -Headers @{ Authorization = ('Bearer ' + $operatorSession) }
         Assert-True ([int]$approvalResponse.StatusCode -eq 200) 'Unexpected HTTP status.'
         $approval = $approvalResponse.Content | ConvertFrom-Json
     }

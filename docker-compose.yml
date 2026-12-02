@@ -31,6 +31,9 @@ services:
       HIC_AUTH_TRUSTED_ORIGIN: ${HIC_AUTH_TRUSTED_ORIGIN:-http://127.0.0.1:19482}
       HIC_LOCAL_OPERATOR_TOKEN: ${HIC_LOCAL_OPERATOR_TOKEN:-}
       HIC_LOCAL_OPERATOR_ID: ${HIC_LOCAL_OPERATOR_ID:-}
+      # Restricted Worker status credential (base64 of 32 random bytes), supplied from the environment only.
+      # Empty keeps POST /tasks/{id}/status fail-closed (503).
+      HIC_WORKER_SERVICE_TOKEN: ${HIC_WORKER_SERVICE_TOKEN:-}
       ConnectionStrings__Postgres: Host=postgres;Port=5432;Database=agentlab;Username=agentlab;Password=agentlab
       ConnectionStrings__Redis: redis:6379
     ports:
@@ -53,7 +56,8 @@ services:
       CONTROL_PLANE_URL: http://control-plane:8080
       ConnectionStrings__Redis: redis:6379
       TASK_QUEUE_KEY: agentlab:task-queue
-      HIC_OPERATOR_SESSION_TOKEN: ${HIC_OPERATOR_SESSION_TOKEN:-}
+      # Same value as the Control Plane's; authorizes ONLY POST /tasks/{id}/status. Empty is logged as a configuration error.
+      HIC_WORKER_SERVICE_TOKEN: ${HIC_WORKER_SERVICE_TOKEN:-}
       MODEL_PROVIDER: ${MODEL_PROVIDER:-disabled}
       MODEL_ENDPOINT: ${MODEL_ENDPOINT:-}
       MODEL_NAME: ${MODEL_NAME:-}
