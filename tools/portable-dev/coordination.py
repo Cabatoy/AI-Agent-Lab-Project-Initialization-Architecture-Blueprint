@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hmac
 import json
 import sqlite3
 from dataclasses import dataclass
@@ -39,12 +40,24 @@ class TerminalTask(Exception):
     """Raised when a completed or blocked task is claimed again."""
 
 
+class EventConflict(Exception):
+    """Raised when an event id is reused with a different payload.
+
+    This is the offline equivalent of the shared service's HTTP 409. The
+    message deliberately omits the event body, which may contain a lease.
+    """
+
+    status_code = 409
+
+
 class TaskCoordinator:
     """Small SQLite-backed reference store for exclusive task claims.
 
     SQLite is used only to demonstrate restart-safe coordination without adding
     a service dependency. Production deployment still requires an approved
-    shared store and concurrency review.
+    shared store and concurrency review. Errors from this reference name the
+    failed condition only; they do not include lease identifiers or fencing
+    material.
     """
 
     def __init__(self, path: str | Path):
@@ -133,7 +146,7 @@ class TaskCoordinator:
                         ),
                     ).rowcount
                     if updated != 1:
-                        raise InvalidClaim(f"lease {lease_id} is not active")
+                        raise InvalidClaim("lease is not active")
                     self._connection.execute("COMMIT")
                     return Claim(issue_number, agent_id, lease_id, expires_at)
                 if row["lease_id"] == lease_id:
@@ -308,7 +321,7 @@ class TaskCoordinator:
                 (issue_number, lease_id, _timestamp(observed_at)),
             ).fetchone()
             if row is None:
-                raise InvalidClaim(f"lease {lease_id} is not active")
+                raise InvalidClaim("lease is not active")
             expires_at = observed_at + timedelta(seconds=lease_seconds)
             updated = self._connection.execute(
                 """
@@ -326,7 +339,7 @@ class TaskCoordinator:
                 ),
             ).rowcount
             if updated != 1:
-                raise InvalidClaim(f"lease {lease_id} is not active")
+                raise InvalidClaim("lease is not active")
             self._connection.execute("COMMIT")
         except Exception:
             if self._connection.in_transaction:
@@ -357,7 +370,7 @@ class TaskCoordinator:
                 (state, issue_number, lease_id, _timestamp(observed_at)),
             ).rowcount
             if updated != 1:
-                raise InvalidClaim(f"lease {lease_id} is not active")
+                raise InvalidClaim("lease is not active")
             self._connection.execute("COMMIT")
         except Exception:
             if self._connection.in_transaction:
@@ -367,12 +380,33 @@ class TaskCoordinator:
     def record_event(self, event_id: str, payload: dict, issue_number: Optional[int] = None) -> bool:
         if not event_id:
             raise ValueError("event_id is required")
-        inserted = self._connection.execute(
-            """
-            INSERT OR IGNORE INTO development_events
-                (event_id, issue_number, payload, recorded_at)
-            VALUES (?, ?, ?, ?)
-            """,
-            (event_id, issue_number, json.dumps(payload, sort_keys=True), _timestamp(datetime.now(UTC))),
-        ).rowcount
-        return inserted == 1
+        encoded = json.dumps(payload, sort_keys=True)
+        self._connection.execute("BEGIN IMMEDIATE")
+        try:
+            existing = self._connection.execute(
+                "SELECT issue_number, payload FROM development_events WHERE event_id = ?",
+                (event_id,),
+            ).fetchone()
+            if existing is not None:
+                same_record = (
+                    existing["issue_number"] == issue_number
+                    and hmac.compare_digest(existing["payload"], encoded)
+                )
+                if same_record:
+                    self._connection.execute("COMMIT")
+                    return False
+                raise EventConflict("event id is already recorded with a different payload")
+            self._connection.execute(
+                """
+                INSERT INTO development_events
+                    (event_id, issue_number, payload, recorded_at)
+                VALUES (?, ?, ?, ?)
+                """,
+                (event_id, issue_number, encoded, _timestamp(datetime.now(UTC))),
+            )
+            self._connection.execute("COMMIT")
+        except Exception:
+            if self._connection.in_transaction:
+                self._connection.execute("ROLLBACK")
+            raise
+        return True
