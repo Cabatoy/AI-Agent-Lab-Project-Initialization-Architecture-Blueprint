@@ -8,9 +8,9 @@
 | --- | --- | --- |
 | Control Plane `GET /tasks`, `GET /tasks/{id}` | Read task rows from PostgreSQL | API presently has no durable user authentication |
 | Control Plane `POST /tasks` | Create PostgreSQL `Draft` | Vite Command Center proxy restricts origin/method/size, but direct CP loopback API is not an authenticated authority |
-| Control Plane `POST /tasks/{id}/approve` | Transition task to Approved and push a task ID to Redis `agentlab:task-queue` | **Currently unauthenticated** — MUST NOT be treated as human approval for the new runner |
-| Control Plane `POST /tasks/{id}/retry` | Transition Failed task and enqueue in Redis | Same unresolved authentication/authorization boundary |
-| Control Plane `POST /tasks/{id}/status` | Task transition with optional execution identity | No authenticated caller identity; R2 protects ownership/generation but not caller authority |
+| Control Plane `POST /tasks/{id}/approve` | Transition task to Approved and push a task ID to Redis `agentlab:task-queue` | Requires a local operator session (PR #270); still MUST NOT be treated as the native-run approval issuer |
+| Control Plane `POST /tasks/{id}/retry` | **Removed** (PR #270) | — |
+| Control Plane `POST /tasks/{id}/status` | Task transition with optional execution identity | Restricted Worker service credential (`HIC_WORKER_SERVICE_TOKEN`, status-only, fail-closed 503 when unset); R2 protects ownership/generation |
 | Control Plane `POST /tasks/{id}/executions/claim` | Atomic execution claim/generation validation | Existing R2 worker-facing path; not a human approval receipt |
 | Control Plane `GET /diagnostics/local` | Read-only PostgreSQL/Redis health, Worker not checked | No command/agent execution |
 | Native Host `POST /v1/actions/run` | Ephemeral local token, fixed `workspace.inspect` only | Read-only inspection; **no TaskId, approval, durable claim, arbitrary command or LLM execution** |

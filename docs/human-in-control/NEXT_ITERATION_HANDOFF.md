@@ -43,7 +43,7 @@ Bu garanti yalnızca yapılandırma doğrulamasına aittir: çalışma zamanı p
 
 ## Mimari durum ve açık riskler
 
-- Web UI Draft görev oluşturur ve görev/plan listeler; otonom orchestration arayüzü değildir. `/plans/generate` metadatadan plan iskeleti oluşturur, zamanlanmış görev grafiği oluşturmaz.
+- Web UI Draft görev oluşturur ve görev listeler; otonom orchestration arayüzü değildir. `/plans*` uçları PR #270 ile kaldırıldı; WebUI'nin Plans görünümü ayrı bir temizlik işidir (404 hata durumu gösterir).
 - Control Plane approve/mutation endpoint'leri henüz doğrulanmış servis kimliği, insan aktör bağlama ve kalıcı governance receipt sağlamaz. Bu halleriyle güvenilmeyen ağa veya cloud workload'larına açılmamalıdır.
 - Worker ayrı başlatılır ve kuyruktaki görevleri tüketir. R2 generation/fencing vardır; lease expiry, heartbeat, takeover ve crash recovery henüz yoktur.
 - PostgreSQL durum kaydı ve Redis enqueue ayrı işlemlerdir; aralarında dual-write kayıp penceresi vardır. Outbox olası bir seçenektir, onaylanmış karar değildir.

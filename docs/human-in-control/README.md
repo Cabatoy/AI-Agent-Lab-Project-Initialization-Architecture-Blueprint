@@ -14,8 +14,8 @@ Bu belge seti Phase 0 temelini ve B0 paralel Agent Bridge tasarımını içerir.
 
 - `HumanInControl.sln`, Control Plane API, Agent Worker, RunMe aracı ve iki test projesini içerir.
 - Beş proje .NET 10 hedefler. Control Plane Dapper, Npgsql ve Redis kullanır. PostgreSQL task kayıtlarını, task durum geçiş geçmişini ve execution plan kayıtlarını tutar.
-- Task API'sinde task oluşturma/listeleme/detay, onay, retry ve durum güncelleme uçları bulunur. Durum geçişleri merkezi bir kuralla doğrulanır.
-- Plan API'sinde `/plans`, `/plans/generate` ve `/plans/{id}/approve` bulunur. Plan oluşturma mevcut durumda talep metadata'sından deterministik bir plan özeti iskeleti üretir.
+- Task API'sinde task oluşturma/listeleme/detay, onay (operatör oturumu) ve durum güncelleme (Worker servis kimliği) uçları bulunur. Durum geçişleri merkezi bir kuralla doğrulanır.
+- `/plans*` uçları ve `POST /tasks/{id}/retry` kaldırıldı (çağıranı yok; PR #270). `execution_plans` tablosu korunur. `POST /tasks/{id}/status` yalnız Worker servis kimliğiyle (`HIC_WORKER_SERVICE_TOKEN`) çağrılabilir; bkz. [WORKER_SERVICE_CREDENTIAL.md](WORKER_SERVICE_CREDENTIAL.md).
 - Worker Redis kuyruğundan task alır, task ayrıntısını Control Plane'den yükler, opsiyonel model istemcisini çağırır, durumu günceller ve terminal hataları dead-letter kuyruğuna yazabilir.
 - Worker'da sınırlı retry ve process içi tekrar işleme koruması vardır. Bu koruma kalıcı, çoklu Worker idempotency'si veya çökme sonrası güvenli queue recovery garantisi değildir.
 - `podman-ai-lab`, `ollama` ve `openai-compatible` yapılandırma adları aynı OpenAI-uyumlu HTTP istemci uygulamasına yönlenir. Bu, provider-neutral routing katmanı değildir.
