@@ -161,16 +161,5 @@ dalın üzerine oturtmak, sonra canlı GitHub üzerinde salt okunur bir devir
 provası ve sahibin portability onayıdır. #229 ve RunWithHIC bu kapsama girmedi.
 Üretim veritabanı ve Developer Relay kullanılmadı.
 
-## Sahip araçları
-
-Süreç rehberi `docs-md/development-continuity.md` içindeki "Sahip araçları"
-bölümündedir. Kısa hali: iş verirken issue veya PR, kapsam, kabul ölçütü ve
-beklenen test çıktısı yazılır; süren işin talimatı kendi PR'ından gider.
-Sağlayıcı erişim, maliyet ve uygunlukla seçilir. Ek ücretli abonelik veya API
-harcaması varsayılmaz. Test çalışmadan iş bitmiş sayılmaz ve atlanan test
-kanıt değildir. Hata yeniden üretilir, hipotez sınanır, aynı kontrol düzeltme
-sonrası tekrarlanır. Geniş değişiklik ayrı dalda ve kısa planla yapılır. Merge
-öncesi diff ve aynı başın CI sonucu incelenir. Raporda PR, commit, CI ve test
-çıktısı bulunur. ChatGPT Sites, görüntü üretimi ve YouTube araçları HIC
-bağımlılığı değildir. İlk gerçek demo ücretsiz barındırılan bir API
-sağlayıcısıdır; yerel veya self-hosted sağlayıcılar faz 2'dir.
+Çalışma yöntemi metni `docs-md/development-continuity.md` içindeki
+«Çalışma Yöntemi ve Ajan Kullanımı — 2 Aralık 2026» bölümündedir.

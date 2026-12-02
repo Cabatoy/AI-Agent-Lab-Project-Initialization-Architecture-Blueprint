@@ -114,34 +114,30 @@ merge etti. Yukarıdaki "known follow-up" cümlesi o birleşmede düzeltildi.
 `tools/portable-dev/shared/README.md` içindeki açık takip cümlesi de
 düzeltildi. #249'un dalına yazılmadı.
 
-## Sahip araçları — sağlayıcıdan bağımsız çalışma, 2026-12-02
+Faz kararı: ilk gerçek demo ücretsiz barındırılan bir API sağlayıcısı kullanır; yerel veya self-hosted sağlayıcılar faz 2'dir.
 
-Bu bölüm süreç rehberidir. Ürün bağımlılığı, ücretli abonelik veya runtime
-izni değildir. Control Plane, Worker, AgentBridge ve mevcut onay kapıları
-aynen durur. Ek API harcaması veya yeni ücretli abonelik varsayılmaz.
+## Çalışma Yöntemi ve Ajan Kullanımı — 2 Aralık 2026
 
-Sahip GitHub Copilot Cloud Agent, Cursor Agent ve VS Code Agent ile
-çalışmıştır. Bu isimler zorunlu sağlayıcı listesi değildir. Sağlayıcı erişim,
-maliyet ve işe uygunlukla seçilir.
+Bu not, HIC geliştirme oturumlarında izlenecek araç ve yöntem tercihlerini kaydeder. Mimari karar değildir.
 
-- Ajana iş verirken issue veya PR numarası, kapsam, kabul ölçütü ve beklenen
-  doğrulama çıktısı yazılır.
-- İş zaten bir ajandaysa yeni talimat o işin PR'ı üzerinden gider. Aynı iş için
-  ikinci bir dal açılmaz.
-- Bitirmeden önce doğrula: testi çalıştır, komutu ve sonucu yaz. Atlanan test
-  doğrulanmış sayılmaz.
-- Hatayı sistematik ayıkla: yeniden üret, hipotezi sın, düzeltmeden sonra aynı
-  kontrolü tekrar çalıştır.
-- Geniş değişiklikten önce kısa plan yaz ve ayrı dal veya worktree kullan.
-- Merge öncesi diff'i ve aynı başın CI sonucunu incele. Eksik veya başarısız
-  kontrol başarı değildir.
-- Hareket etmeden önce yeteneği doğrula: GitHub okuma, test çalıştırma, ajan
-  atama ve merge. Raporda PR bağlantısı, commit, CI ve test çıktısı bulunur.
-- ChatGPT Sites tanıtım sitesi prototipidir. Görüntü üretimi ve YouTube
-  araçları HIC'ten ayrıdır. Üçü de ürün bağımlılığı değildir.
-- Faz kararı: ilk gerçek demo ücretsiz barındırılan bir API sağlayıcısı
-  kullanır. Yerel veya self-hosted sağlayıcılar faz 2'dir. Bu karar ürün
-  çalışma zamanını açmaz ve sessiz ücretli fallback kurmaz.
+### GitHub ve kodlama ajanları
+- Kod, issue, PR ve CI sonuçları GitHub’dadır. Kullanılan ajanlar: GitHub Copilot Cloud Agent, Cursor Agent, lokal geliştirme ve AWS sandbox doğrulaması için VS Code Agent.
+- Bir işi başka bir ajana verirken şunları yaz: issue veya PR numarası, çalışma kapsamı, kabul kriterleri ve beklenen doğrulama çıktısı. Aynı iş üzerinde çalışan bir ajan varsa talimatı ona ilet; ilerlemeyi mevcut PR üzerinden takip et. Aynı işi iki ajana paralel verme.
+- Sağlayıcı seçimini erişim, maliyet ve göreve uygunluğa göre yap. Ek ücretli abonelik veya API harcaması varsayma.
+
+### Superpowers ve çalışma yöntemleri
+- **verification-before-completion**: Değişiklikten sonra ilgili testleri gerçekten çalıştır. Hangi komutun hangi sonuçla bittiğini göster. Örnek: PostgreSQL entegrasyon testi atlandıysa bunu açıkça belirt ve entegrasyonu doğrulanmış sayma. Atlanan testleri geçmiş sayma.
+- **systematic-debugging**: Sorunun kaynağı belirsizse önce hatayı yeniden gözlemle, olası nedeni test et, düzeltmeden sonra aynı kontrolü tekrar çalıştır. Düzeltme önermeden önce gözlemi tekrar et.
+- Kapsamı geniş değişikliklerde kısa plan + bağımsız branch veya worktree kullan. Merge öncesi diff ve CI incelemesi yap. Küçük değişikliklerde akışı kısa tut.
+
+### Diğer araçlar (HIC teknik bağımlılığı değil)
+- Tanıtım sitesi (runwithhic.com) için Sites prototip ve özel önizleme kullanıldı. Tasarım, mobil görünüm ve tema değişiklikleri önizlemede değerlendirilir. Yayına alma kararı ve akışı ayrıdır.
+- Görsel üretimi ve YouTube araçları HIC geliştirmesinden ayrı işlerdir. Ürünün teknik bağımlılığı olarak ele alma.
+
+### Ajan ortamında uygulama
+- İşe başlamadan önce hangi eklenti, skill ve aracın gerçekten erişilebilir olduğunu kontrol et. GitHub durumunu okuyabilmek, terminalde test çalıştırabilmek, ajana görev atayabilmek ve PR merge edebilmek ayrı yeteneklerdir. Gereken yeteneği işlem öncesi doğrula.
+- Aynı isimli skill yoksa elindeki araçlarla aynı çalışma yöntemini uygula.
+- Sonucu somut kanıtla bildir: PR bağlantısı, commit, CI sonucu veya çalıştırılmış test çıktısı. Doğrulanmamış durumu “tamamlandı” veya “çalışıyor” olarak bildirme.
 
 Bu birleşmenin yerel doğrulaması ayrılmış veritabanındadır. Offline komut
 `python3 -m unittest tests.shared_coordination_tests tests.portability_contract_tests tests.portable_dev_coordination_tests`:
