@@ -119,10 +119,10 @@ ve kişisel görev entegrasyonu vardır.
 Bu sınırlı auth işi genel authentication veya authorization tamamlandı demek
 değildir ve Control Plane'i doğrudan erişime karşı korumaz. `/account/me`
 yalnız sunucunun cookie principal'ından gelen HIC UUID'sine bağlanır. `/health`,
-`/diagnostics/local`, `/tasks` altındaki listeleme/oluşturma/okuma/onay/retry/
-status/execution işlemleri ve `/plans` altındaki listeleme/oluşturma/onay
-işlemleri hâlâ bu user policy ile korunmuyor; Worker çağrıları da aynı yüzeyin
-parçasıdır. Local Runner'a özel API ayrı olarak `HIC_LOCAL_OPERATOR_TOKEN` ile
+`/diagnostics/local`, `/tasks` altındaki listeleme/oluşturma/okuma/execution işlemleri bu user
+policy ile korunmuyor; onay operatör oturumu, durum yazımı yalnız Worker servis
+kimliği (`HIC_WORKER_SERVICE_TOKEN`) ile korunur. `/tasks/{id}/retry` ve `/plans*`
+uçları kaldırıldı (PR #270). Local Runner'a özel API ayrı olarak `HIC_LOCAL_OPERATOR_TOKEN` ile
 açılan 15 dakikalık
 operator session'ı ister ve actor kimliğini `HIC_LOCAL_OPERATOR_ID` üzerinden
 bağlar. Bootstrap token yalnız yerel proxy üzerinden gönderilir, browser
