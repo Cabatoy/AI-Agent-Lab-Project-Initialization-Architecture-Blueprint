@@ -33,5 +33,10 @@ production service or a permission grant. Until a shared deployment is
 approved and verified, competing automated coordinators must not be enabled.
 An active claim is renewed only by the same agent and lease token. Tokens are
 never reused, including after expiry or reassignment. A released task may be
-claimed again with a fresh token; completed and blocked tasks are terminal and
-cannot be reopened through this reference.
+claimed again with a fresh token. Completed tasks are terminal. Ordinary claims
+reject blocked tasks. An explicit `reopen_blocked()` call records recovery
+evidence and acquires a fresh lease in one transaction.
+
+The recovery evidence reference is for audit. A future adapter must verify
+operator authorization and validate a redacted evidence reference before
+calling `reopen_blocked()`.

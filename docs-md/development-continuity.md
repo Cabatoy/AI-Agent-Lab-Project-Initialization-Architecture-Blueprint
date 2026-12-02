@@ -51,7 +51,12 @@ particular vendor is required. A provider lacking a needed API or agent
 runtime may require a separate supported adapter or may be ineligible.
 Claims require the matching agent and lease token to renew; expired or
 reassigned tokens cannot be reused. `released` tasks can be reclaimed with a
-new token, while `completed` and `blocked` tasks are terminal.
+new token. Completed tasks are terminal. Blocked tasks require explicit recovery
+with a fresh token and a recorded evidence reference.
+
+The recovery evidence reference is for audit. A future adapter must verify
+operator authorization and validate a redacted evidence reference before
+calling `reopen_blocked()`.
 
 ## Portability acceptance gate
 
