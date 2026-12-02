@@ -8,7 +8,7 @@ Bu araç, otomatik yazma açılmadan önce sağlayıcıdan bağımsız geliştir
 
 Issue #243, sohbet geçmişi olmayan bir ajanın depoyu güvenli biçimde devralabilmesini ister. Açık taslak #245 bu devir için beş kabul satırı tanımlar ve denemeyi sonraya bırakır. Bu dizin o denemeyi çalıştırır: salt okunur plan, mevcut taslak PR, kayıp yazma yanıtı, eski head doğrulaması ve doğrulanamayan kapasite veya dal kuralları.
 
-Deneme GitHub'a bağlanmaz. Ürün AgentBridge, Control Plane ve Worker sınırları değişmez. #243 kapısı bu dosyayla tamamlanmış sayılmaz; canlı depo keşfi, kalıcı ortak claim ve sahip onayı ayrıdır.
+Deneme GitHub'a bağlanmaz. Ürün AgentBridge, Control Plane ve Worker sınırları değişmez. #248 (`p0/shared-coordination-service`, `7f96abaa87da31f6b1fb479c5b2bea993dd1f8e0`) #247'yi merge commit ile içerir. O dalda çevrimdışı koordinasyon testleri ve ayrılmış PostgreSQL entegrasyon testleri geçmiştir. Bu mock o servisi çağırmaz; GitHub'a yazma kararı burada kalır ve canlı bir paylaşılan claim deposu çalıştırılmaz. #243 kapısı ve sahip onayı ayrıdır.
 
 ## Technical appendix
 
@@ -36,4 +36,4 @@ The tested commit is the commit under inspection. It is recorded in the report a
 
 ## Unverified
 
-Live GitHub issue and PR state, branch protection, provider credentials, a shared claim service, and a second independent agent process are not exercised here. Those remain open under #243.
+Live GitHub issue and PR state, branch protection, provider credentials, and a second independent agent process are not exercised here. The mock also does not call the shared coordination service, so it is not evidence that a live shared claim store is running. #248's isolated service and its own tests remain a separate result. #243 and the owner's portability approval stay open.
