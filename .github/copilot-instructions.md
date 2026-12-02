@@ -1,10 +1,12 @@
-şi# AI Agent Lab - Copilot Talimatları
+# AI Agent Lab - Copilot Talimatları
 
 ## Proje bağlamı
 
-AI Agent Lab, birden fazla bağımsız yazılım projesini yapay zekâ ajanlarıyla planlamayı ve geliştirmeyi hedefleyen bir platformdur. İlk müşteri projesi pazaryeridir ve platformdan bağımsız kalmalıdır. Repo mimari belgeler ve Podman ile çalıştırılan local prototip içerir. Kullanıcı önce local akışı doğrulayıp ardından AWS'e taşımayı planlıyor; cloud provisioning henüz yapılmadı.
+AI Agent Lab, birden fazla bağımsız yazılım projesini yapay zekâ ajanlarıyla planlamayı ve geliştirmeyi hedefleyen bir platformdur. Repo mimari belgeler ve Podman ile çalıştırılan local prototip içerir. P0 çalışmaları 2 Aralık 2026'da `main` dalına birleşti; bu, açık kabul ve onay kapılarının kapandığı anlamına gelmez.
 
-Yeni checkout veya sohbette önce dosyaları salt okunur denetle, ardından [devam noktasını](../docs-md/continuation.md) oku ve repo ile karşılaştır. Bu dosya güncel handoff kaynağıdır; sohbet geçmişinin otomatik olarak korunduğunu varsayma. Önerilen sonraki adımları onaylanmış karar gibi ele alma.
+İlk demo ücretsiz hosted API sağlayıcıları Groq, Gemini API ve OpenRouter `:free` kullanır. Varsayılan sağlayıcı yoktur; iş başlamadan kullanıcı birini seçmelidir. Local veya self-hosted sağlayıcılar faz 2'dir ([#49](https://github.com/Cabatoy/AI-Agent-Lab-Project-Initialization-Architecture-Blueprint/issues/49)).
+
+Geliştirme için kaynak doğruluk [AGENTS.md](../AGENTS.md) ve orada belirtilen depo bağlamıdır. Yeni checkout veya sohbette önce dosyaları salt okunur denetle, [geliştirme sürekliliğini](../docs-md/development-continuity.md) ve ardından [devam noktasını](../docs-md/continuation.md) oku ve repo ile karşılaştır. Sohbet geçmişinin otomatik olarak korunduğunu varsayma. Önerilen sonraki adımları onaylanmış karar gibi ele alma.
 
 ## Dil ve iletişim
 
@@ -14,11 +16,11 @@ Yeni checkout veya sohbette önce dosyaları salt okunur denetle, ardından [dev
 
 ## Planlama ve uygulama sınırı
 
-- Kullanıcı açıkça istemedikçe uygulama kodu yazma, araç kurma, AWS kaynağı oluşturma/provision etme, ücretli servis başlatma, GitHub deposu açma, commit veya deploy yapma. Local bootstrap scriptleri ve ilgili prototip düzenlemeleri kullanıcı tarafından onaylandı.
+- Onaylı görev kapsamında izole dal, küçük değişiklikler, testler ve PR incelemesiyle çalış. AWS deployment veya provisioning yapma; onaysız ücretli servis başlatma ve yeni ücretli altyapı oluşturma. Üretim dağıtımı için açık sahip onayı gerekir. Legacy Developer Relay'i yeniden getirme.
 - Mimari konularda önce seçenekleri ve operasyon/maliyet etkilerini açıkla; karar gerektiren noktada kullanıcı onayı al.
 - Kullanıcı bir dokümantasyon değişikliği istediğinde yalnızca ilgili belgeleri güncelle; uygulama kapsamına kendiliğinden geçme. Her anlamlı proje değişikliğinden sonra kullanıcıya dokümantasyon setinin güncellenip güncellenmeyeceğini sor; yalnızca açık onay ile docs-md markdown ve docs PDF'lerini güncelle.
 - Local bootstrap sıfırlama akışında, kullanıcı yalnızca genel sağlayıcı seçenekleri yerine mevcut çalışan Podman AI Lab model hizmetleri arasında seçim yapmak isteyebilir.
-- Dokümantasyon, ayrı klasörlerde Türkçe ve İngilizce dosyalarla 'Yönetici Özeti + Teknik Ek' formatında hazırlanmalıdır; bulut planlaması AWS/Azure ve benzeri sağlayıcıları kapsamalı ve gelecekte fiyat/performans yeniden değerlendirmesi ve göç esnekliği içermelidir.
+- Dokümantasyon, ayrı klasörlerde Türkçe ve İngilizce dosyalarla 'Yönetici Özeti + Teknik Ek' formatında hazırlanmalıdır; gelecekteki bulut planlaması sağlayıcı seçeneklerini, fiyat/performansın yeniden değerlendirilmesini ve göç esnekliğini kapsamalıdır. Bu, deployment veya provisioning yetkisi vermez.
 
 ## Bağlayıcı ilkeler
 

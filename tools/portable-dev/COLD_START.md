@@ -6,9 +6,9 @@ Bu araç, otomatik yazma açılmadan önce sağlayıcıdan bağımsız geliştir
 
 ## Yönetici özeti
 
-Issue #243, sohbet geçmişi olmayan bir ajanın depoyu güvenli biçimde devralabilmesini ister. Açık taslak #245 bu devir için beş kabul satırı tanımlar ve denemeyi sonraya bırakır. Bu dizin o denemeyi çalıştırır: salt okunur plan, mevcut taslak PR, kayıp yazma yanıtı, eski head doğrulaması ve doğrulanamayan kapasite veya dal kuralları.
+Issue #243, sohbet geçmişi olmayan bir ajanın depoyu güvenli biçimde devralabilmesini ister. #245 devir için beş kabul satırı tanımladı ve `main` dalına `9d7aa7d` ile birleşti. Bu dizin denemeyi çalıştırır: salt okunur plan, mevcut taslak PR, kayıp yazma yanıtı, eski head doğrulaması ve doğrulanamayan kapasite veya dal kuralları.
 
-Deneme GitHub'a bağlanmaz. Ürün AgentBridge, Control Plane ve Worker sınırları değişmez. #248 (`p0/shared-coordination-service`, `7f96abaa87da31f6b1fb479c5b2bea993dd1f8e0`) #247'yi merge commit ile içerir. O dalda çevrimdışı koordinasyon testleri ve ayrılmış PostgreSQL entegrasyon testleri geçmiştir. Bu mock o servisi çağırmaz; GitHub'a yazma kararı burada kalır ve canlı bir paylaşılan claim deposu çalıştırılmaz. #243 kapısı ve sahip onayı ayrıdır.
+Deneme GitHub'a bağlanmaz. Ürün AgentBridge, Control Plane ve Worker sınırları değişmez. #248'in yerini alan #255 paylaşılan koordinasyon çalışmasını `01152af` ile, #249'un yerini alan #256 ise cold-start denemesini `2b675e0` ile `main` dalına birleştirdi. Koordinasyon için çevrimdışı testler ve ayrılmış PostgreSQL entegrasyon testleri geçmiştir. Bu mock o servisi çağırmaz; canlı bir paylaşılan claim deposu çalıştırıldığını kanıtlamaz. #243 kapısı ve sahip onayı ayrıdır.
 
 ## Technical appendix
 
@@ -36,4 +36,4 @@ The tested commit is the commit under inspection. It is recorded in the report a
 
 ## Unverified
 
-Live GitHub issue and PR state, branch protection, provider credentials, and a second independent agent process are not exercised here. The mock also does not call the shared coordination service, so it is not evidence that a live shared claim store is running. #248's isolated service and its own tests remain a separate result. #243 and the owner's portability approval stay open.
+Live GitHub issue and PR state, branch protection, provider credentials, and a live second-agent handover on GitHub are not exercised here. The mock also does not call the shared coordination service, so it is not evidence that a live shared claim store is running. The coordination work merged via #255 and its tests remain a separate result. As checked on 2 December 2026, #243 remains open; the owner's portability approval is not established by these merges or this mock.
