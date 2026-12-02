@@ -167,26 +167,32 @@ internal static class PersonalJobEndpoints
                     return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable, title: "Personal job worker queue is not available.");
 
                 var now = DateTime.UtcNow;
-                if (!await quotaStore.TryConsumeAsync(userId, DateOnly.FromDateTime(now), dailyOperatorKeyJobLimit, cancellationToken))
+                var quotaDate = DateOnly.FromDateTime(now);
+                if (!await quotaStore.TryConsumeAsync(userId, quotaDate, dailyOperatorKeyJobLimit, cancellationToken))
                     return Results.Json(new { error = "provider-quota-exceeded" }, statusCode: StatusCodes.Status429TooManyRequests);
 
-                var run = await store.StartAsync(userId, task.Id, option.Id, now, cancellationToken)
-                    ?? throw new InvalidOperationException("The owned personal task could not be started.");
-                var payload = PersonalJobQueue.Serialize(new PersonalJobQueueMessage(
-                    run.Id, task.Id, userId, option.Id, task.Title, task.Description));
+                PersonalJobRun? run = null;
                 try
                 {
-                    await queue.EnqueueAsync(payload, cancellationToken);
+                    run = await store.StartAsync(userId, task.Id, option.Id, now, cancellationToken)
+                        ?? throw new InvalidOperationException("The owned personal task could not be started.");
+                    var payload = PersonalJobQueue.Serialize(new PersonalJobQueueMessage(
+                        run.Id, task.Id, userId, option.Id, task.Title, task.Description));
+                    await queue.EnqueueAsync(payload, CancellationToken.None);
                 }
-                catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+                catch (Exception ex)
                 {
+                    await quotaStore.RefundAsync(userId, quotaDate, CancellationToken.None);
+                    if (run is null || cancellationToken.IsCancellationRequested)
+                        throw;
                     app.Logger.LogWarning("Personal job enqueue failed. RunId={RunId}, ErrorType={ErrorType}", run.Id, ex.GetType().Name);
                     await store.FinishAsync(userId, run.Id, "Failed", null, "provider-request-failed", DateTime.UtcNow, cancellationToken);
                     return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable, title: "Personal job could not be queued.");
                 }
 
-                app.Logger.LogInformation("Personal job queued. RunId={RunId}, ProviderId={ProviderId}", run.Id, option.Id);
-                return Results.Created($"/personal/tasks/{id}/runs/{run.Id}", run);
+                var queuedRun = run ?? throw new InvalidOperationException("The owned personal task could not be started.");
+                app.Logger.LogInformation("Personal job queued. RunId={RunId}, ProviderId={ProviderId}", queuedRun.Id, option.Id);
+                return Results.Created($"/personal/tasks/{id}/runs/{queuedRun.Id}", queuedRun);
             }
             catch (JobRequestRejectedException rejected)
             {

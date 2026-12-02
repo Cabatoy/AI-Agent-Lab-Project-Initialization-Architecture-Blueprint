@@ -398,6 +398,11 @@ public class PersonalJobRunTests
                 Assert.Contains(("Completed", "user-key-result", ""), rows);
                 Assert.Contains(("Completed", "hosted-result-ok", ""), rows);
                 Assert.Contains(("Failed", "", "provider-key-rejected"), rows);
+                Assert.Equal(2, await db.QuerySingleAsync<int>("""
+                    select coalesce(sum(job_count), 0)::int
+                    from hic_operator_key_daily_usage
+                    where owner_user_id = @ownerId;
+                    """, new { ownerId = owner.Id }));
                 var stored = await db.QuerySingleAsync<string>("""
                     select coalesce(string_agg(coalesce(t.title, '') || coalesce(t.description, '') || coalesce(r.provider_id, '') || coalesce(r.status, '') || coalesce(r.output_text, '') || coalesce(r.error_code, ''), ''), '')
                     from hic_personal_task_runs r
@@ -464,9 +469,15 @@ public class PersonalJobRunTests
 
                 var first = await ownerClient.PostAsJsonAsync($"/personal/tasks/{ownerTaskId}/runs", new { providerId = "groq" });
                 Assert.Equal(HttpStatusCode.Created, first.StatusCode);
+                Assert.False(queue.LastCancellationToken.CanBeCanceled);
                 var second = await ownerClient.PostAsJsonAsync($"/personal/tasks/{ownerTaskId}/runs", new { providerId = "groq" });
                 Assert.Equal(HttpStatusCode.Created, second.StatusCode);
                 Assert.Equal(2, queue.Payloads.Count);
+                Assert.Equal(2, await db.QuerySingleAsync<int>("""
+                    select coalesce(sum(job_count), 0)::int
+                    from hic_operator_key_daily_usage
+                    where owner_user_id = @ownerId;
+                    """, new { ownerId = owner.Id }));
 
                 var atLimit = await ownerClient.PostAsJsonAsync($"/personal/tasks/{ownerTaskId}/runs", new { providerId = "groq" });
                 Assert.Equal(HttpStatusCode.TooManyRequests, atLimit.StatusCode);
@@ -496,6 +507,178 @@ public class PersonalJobRunTests
                 await db.ExecuteAsync("drop table if exists hic_personal_task_runs restrict;");
                 await db.ExecuteAsync("drop table if exists hic_personal_tasks restrict;");
                 await db.ExecuteAsync("drop table if exists hic_user_sessions restrict;");
+                await db.ExecuteAsync("drop table if exists user_identities restrict;");
+            }
+        });
+    }
+
+    [PostgresFact]
+    public async Task OperatorKeyQuota_EnqueueFailureRefundsUsage()
+    {
+        await TaskTransitionPostgresTests.WithDatabase(async (cs, db, _) =>
+        {
+            try
+            {
+                await db.ExecuteAsync(UserIdentitySchema.MigrationSql);
+                await db.ExecuteAsync(HicUserSessionSchema.MigrationSql);
+                await db.ExecuteAsync(PersonalTaskSchema.MigrationSql);
+                await db.ExecuteAsync(PersonalJobSchema.MigrationSql);
+                await db.ExecuteAsync(OperatorKeyQuotaSchema.MigrationSql);
+                var owner = Assert.IsType<UserIdentity>((await UserIdentityStore.CreateAsync(cs, "alice@example.test", "alice")).Identity);
+                var taskId = Guid.NewGuid();
+                await db.ExecuteAsync("""
+                    insert into hic_personal_tasks (id, owner_user_id, title, description, created_at_utc)
+                    values (@taskId, @ownerId, 'Owner task', '', now());
+                    """, new { taskId, ownerId = owner.Id });
+                var sessions = new HicUserSessionStore(cs);
+                var ownerSession = Guid.NewGuid();
+                await sessions.CreateAsync(ownerSession, owner.Id, DateTime.UtcNow.AddMinutes(10));
+                var queue = new MemoryQueue { FailOnEnqueue = true };
+                await using var app = await StartApp(cs, sessions, new JobProviderClient(), queue, dailyOperatorKeyJobLimit: 1);
+                using var ownerClient = await SignIn(app, owner.Id, ownerSession);
+
+                var response = await ownerClient.PostAsJsonAsync($"/personal/tasks/{taskId}/runs", new { providerId = "groq" });
+
+                Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+                Assert.Empty(queue.Payloads);
+                Assert.Equal("Failed", await db.QuerySingleAsync<string>("""
+                    select status from hic_personal_task_runs where task_id = @taskId;
+                    """, new { taskId }));
+                Assert.Equal(0, await db.QuerySingleAsync<int>("""
+                    select coalesce(sum(job_count), 0)::int
+                    from hic_operator_key_daily_usage
+                    where owner_user_id = @ownerId;
+                    """, new { ownerId = owner.Id }));
+            }
+            finally
+            {
+                await db.ExecuteAsync("drop table if exists hic_operator_key_daily_usage restrict;");
+                await db.ExecuteAsync("drop table if exists hic_personal_task_runs restrict;");
+                await db.ExecuteAsync("drop table if exists hic_personal_tasks restrict;");
+                await db.ExecuteAsync("drop table if exists hic_user_sessions restrict;");
+                await db.ExecuteAsync("drop table if exists user_identities restrict;");
+            }
+        });
+    }
+
+    [PostgresFact]
+    public async Task OperatorKeyQuota_StartFailureRefundsUsage()
+    {
+        await TaskTransitionPostgresTests.WithDatabase(async (cs, db, _) =>
+        {
+            try
+            {
+                await db.ExecuteAsync(UserIdentitySchema.MigrationSql);
+                await db.ExecuteAsync(HicUserSessionSchema.MigrationSql);
+                await db.ExecuteAsync(PersonalTaskSchema.MigrationSql);
+                await db.ExecuteAsync(PersonalJobSchema.MigrationSql);
+                await db.ExecuteAsync(OperatorKeyQuotaSchema.MigrationSql);
+                await db.ExecuteAsync("""
+                    create function reject_personal_job_run() returns trigger language plpgsql as $$
+                    begin
+                        return null;
+                    end;
+                    $$;
+                    create trigger reject_personal_job_run
+                    before insert on hic_personal_task_runs
+                    for each row execute function reject_personal_job_run();
+                    """);
+                var owner = Assert.IsType<UserIdentity>((await UserIdentityStore.CreateAsync(cs, "alice@example.test", "alice")).Identity);
+                var taskId = Guid.NewGuid();
+                await db.ExecuteAsync("""
+                    insert into hic_personal_tasks (id, owner_user_id, title, description, created_at_utc)
+                    values (@taskId, @ownerId, 'Owner task', '', now());
+                    """, new { taskId, ownerId = owner.Id });
+                var sessions = new HicUserSessionStore(cs);
+                var ownerSession = Guid.NewGuid();
+                await sessions.CreateAsync(ownerSession, owner.Id, DateTime.UtcNow.AddMinutes(10));
+                var queue = new MemoryQueue();
+                await using var app = await StartApp(cs, sessions, new JobProviderClient(), queue, dailyOperatorKeyJobLimit: 1);
+                using var ownerClient = await SignIn(app, owner.Id, ownerSession);
+
+                var response = await ownerClient.PostAsJsonAsync($"/personal/tasks/{taskId}/runs", new { providerId = "groq" });
+
+                Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+                Assert.Empty(queue.Payloads);
+                Assert.Equal(0, await db.QuerySingleAsync<int>("""
+                    select count(*)::int from hic_personal_task_runs where task_id = @taskId;
+                    """, new { taskId }));
+                Assert.Equal(0, await db.QuerySingleAsync<int>("""
+                    select coalesce(sum(job_count), 0)::int
+                    from hic_operator_key_daily_usage
+                    where owner_user_id = @ownerId;
+                    """, new { ownerId = owner.Id }));
+            }
+            finally
+            {
+                await db.ExecuteAsync("drop table if exists hic_personal_task_runs restrict;");
+                await db.ExecuteAsync("drop function if exists reject_personal_job_run() restrict;");
+                await db.ExecuteAsync("drop table if exists hic_operator_key_daily_usage restrict;");
+                await db.ExecuteAsync("drop table if exists hic_personal_tasks restrict;");
+                await db.ExecuteAsync("drop table if exists hic_user_sessions restrict;");
+                await db.ExecuteAsync("drop table if exists user_identities restrict;");
+            }
+        });
+    }
+
+    [PostgresFact]
+    public async Task OperatorKeyQuota_RefundIsScopedToUtcDayAndNeverGoesBelowZero()
+    {
+        await TaskTransitionPostgresTests.WithDatabase(async (cs, db, _) =>
+        {
+            try
+            {
+                await db.ExecuteAsync(UserIdentitySchema.MigrationSql);
+                await db.ExecuteAsync(OperatorKeyQuotaSchema.MigrationSql);
+                var owner = Assert.IsType<UserIdentity>((await UserIdentityStore.CreateAsync(cs, "alice@example.test", "alice")).Identity);
+                var quota = new SqlOperatorKeyQuotaStore(cs);
+                var consumedDay = new DateOnly(2026, 12, 1);
+                var nextDay = consumedDay.AddDays(1);
+                Assert.True(await quota.TryConsumeAsync(owner.Id, consumedDay, 1, CancellationToken.None));
+                Assert.True(await quota.TryConsumeAsync(owner.Id, nextDay, 1, CancellationToken.None));
+
+                await quota.RefundAsync(owner.Id, consumedDay, CancellationToken.None);
+                await quota.RefundAsync(owner.Id, consumedDay, CancellationToken.None);
+
+                Assert.Equal(0, await db.QuerySingleAsync<int>("""
+                    select count(*)::int
+                    from hic_operator_key_daily_usage
+                    where owner_user_id = @ownerId and usage_date_utc = cast(@consumedDay as date);
+                    """, new { ownerId = owner.Id, consumedDay = consumedDay.ToString("yyyy-MM-dd") }));
+                Assert.Equal(1, await db.QuerySingleAsync<int>("""
+                    select job_count
+                    from hic_operator_key_daily_usage
+                    where owner_user_id = @ownerId and usage_date_utc = cast(@nextDay as date);
+                    """, new { ownerId = owner.Id, nextDay = nextDay.ToString("yyyy-MM-dd") }));
+
+                var concurrentDay = nextDay.AddDays(1);
+                Assert.True(await quota.TryConsumeAsync(owner.Id, concurrentDay, 2, CancellationToken.None));
+                var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                async Task Refund()
+                {
+                    await start.Task;
+                    await quota.RefundAsync(owner.Id, concurrentDay, CancellationToken.None);
+                }
+                async Task Consume()
+                {
+                    await start.Task;
+                    Assert.True(await quota.TryConsumeAsync(owner.Id, concurrentDay, 2, CancellationToken.None));
+                }
+
+                var refundTask = Refund();
+                var consumeTask = Consume();
+                start.SetResult();
+                await Task.WhenAll(refundTask, consumeTask);
+
+                Assert.Equal(1, await db.QuerySingleAsync<int>("""
+                    select job_count
+                    from hic_operator_key_daily_usage
+                    where owner_user_id = @ownerId and usage_date_utc = cast(@concurrentDay as date);
+                    """, new { ownerId = owner.Id, concurrentDay = concurrentDay.ToString("yyyy-MM-dd") }));
+            }
+            finally
+            {
+                await db.ExecuteAsync("drop table if exists hic_operator_key_daily_usage restrict;");
                 await db.ExecuteAsync("drop table if exists user_identities restrict;");
             }
         });
@@ -567,8 +750,14 @@ public class PersonalJobRunTests
     private sealed class MemoryQueue : IPersonalJobQueue
     {
         internal List<string> Payloads { get; } = [];
+        internal bool FailOnEnqueue { get; init; }
+        internal CancellationToken LastCancellationToken { get; private set; }
+
         public Task EnqueueAsync(string payload, CancellationToken cancellationToken)
         {
+            LastCancellationToken = cancellationToken;
+            if (FailOnEnqueue)
+                throw new InvalidOperationException("Queue is unavailable.");
             Payloads.Add(payload);
             return Task.CompletedTask;
         }
