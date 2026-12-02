@@ -178,7 +178,7 @@ internal static class PersonalJobEndpoints
                         ?? throw new InvalidOperationException("The owned personal task could not be started.");
                     var payload = PersonalJobQueue.Serialize(new PersonalJobQueueMessage(
                         run.Id, task.Id, userId, option.Id, task.Title, task.Description));
-                    await queue.EnqueueAsync(payload, cancellationToken);
+                    await queue.EnqueueAsync(payload, CancellationToken.None);
                 }
                 catch (Exception ex)
                 {

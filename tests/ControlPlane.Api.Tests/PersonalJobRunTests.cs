@@ -469,6 +469,7 @@ public class PersonalJobRunTests
 
                 var first = await ownerClient.PostAsJsonAsync($"/personal/tasks/{ownerTaskId}/runs", new { providerId = "groq" });
                 Assert.Equal(HttpStatusCode.Created, first.StatusCode);
+                Assert.False(queue.LastCancellationToken.CanBeCanceled);
                 var second = await ownerClient.PostAsJsonAsync($"/personal/tasks/{ownerTaskId}/runs", new { providerId = "groq" });
                 Assert.Equal(HttpStatusCode.Created, second.StatusCode);
                 Assert.Equal(2, queue.Payloads.Count);
@@ -725,9 +726,11 @@ public class PersonalJobRunTests
     {
         internal List<string> Payloads { get; } = [];
         internal bool FailOnEnqueue { get; init; }
+        internal CancellationToken LastCancellationToken { get; private set; }
 
         public Task EnqueueAsync(string payload, CancellationToken cancellationToken)
         {
+            LastCancellationToken = cancellationToken;
             if (FailOnEnqueue)
                 throw new InvalidOperationException("Queue is unavailable.");
             Payloads.Add(payload);
