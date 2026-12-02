@@ -98,6 +98,7 @@ it('blocks repeat creation after an uncertain result until the list is refreshed
 });
 
 it('runs only after an explicit hosted choice and keeps phase 2 providers disabled', async () => {
+  let quotaExceeded = false;
   const providers = [
     { id: 'groq', displayName: 'Groq', availability: 'hosted-free', selectable: true, requiresKey: true, defaultModel: 'openai/gpt-oss-20b', endpointHost: 'api.groq.com', limitNote: 'Free hosted quota is on the provider account page.' },
     { id: 'gemini', displayName: 'Google Gemini API', availability: 'hosted-free', selectable: true, requiresKey: true, defaultModel: 'gemini-3.5-flash-lite', endpointHost: 'generativelanguage.googleapis.com', limitNote: 'Free tier.' },
@@ -126,6 +127,7 @@ it('runs only after an explicit hosted choice and keeps phase 2 providers disabl
         return Response.json({ ...run, status: 'Completed', output: 'user-key-result', completedAtUtc: task.createdAtUtc }, { status: 201 });
       }
       expect(body).toEqual({ providerId: 'groq' });
+      if (quotaExceeded) return Response.json({ error: 'provider-quota-exceeded' }, { status: 429 });
       return Response.json(run, { status: 201 });
     }
     if (url === `/api/personal/tasks/${task.id}/runs`) return Response.json([]);
@@ -150,4 +152,9 @@ it('runs only after an explicit hosted choice and keeps phase 2 providers disabl
   fireEvent.click(screen.getByRole('button', { name: 'Run with selected provider' }));
   expect(await screen.findByText('user-key-result')).toBeInTheDocument();
   expect(screen.getByLabelText('Provider key')).toHaveValue('');
+  quotaExceeded = true;
+  fireEvent.click(screen.getByRole('button', { name: 'Run with selected provider' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'The daily shared provider limit for this account has been reached. Try again after midnight UTC or use your own provider key.',
+  );
 });

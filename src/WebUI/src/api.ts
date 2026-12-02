@@ -320,6 +320,8 @@ async function authRequest(path: string, method: 'GET' | 'POST', expectedStatus:
         throw new ApiError('timeout', 'Authentication request timed out.', response.status);
       if (proxyError === 'interrupted')
         throw new ApiError('network', 'Authentication request was interrupted.', response.status);
+      if (await serverMessage(response) === 'provider-quota-exceeded')
+        throw new ApiError('http', 'provider-quota-exceeded', response.status);
       throw new ApiError('http', `Authentication request returned HTTP ${response.status}.`, response.status);
     }
     if (expectedStatus === 204) return null;

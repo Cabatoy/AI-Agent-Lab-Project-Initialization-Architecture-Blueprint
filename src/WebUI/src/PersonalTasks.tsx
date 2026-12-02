@@ -29,6 +29,10 @@ export function PersonalTasks({ onSessionEnded }: { onSessionEnded: () => void }
       onSessionEnded();
       return;
     }
+    if (reason instanceof ApiError && reason.message === 'provider-quota-exceeded') {
+      setError('The daily shared provider limit for this account has been reached. Try again after midnight UTC or use your own provider key.');
+      return;
+    }
     setError(reason instanceof ApiError ? reason.message : 'Personal tasks are unavailable.');
   }, [onSessionEnded]);
 
