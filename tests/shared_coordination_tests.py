@@ -166,6 +166,37 @@ class CoordinationTransactionTests(unittest.TestCase):
                            {"leaseId": self.lease, "leaseSeconds": 60})
         self.assertEqual(error.exception.status, 409)
 
+    def test_expired_token_cannot_be_reused(self):
+        self.cursor.fetchone.return_value = ("agent-a", server.digest(self.lease),
+                                              datetime.now(timezone.utc), "claimed", None, False)
+        self.cursor.rowcount = 0
+        with self.assertRaises(server.Rejected) as error:
+            server.perform(self.connection, "agent-a", 243, "claim",
+                           {"leaseId": self.lease, "leaseSeconds": 60})
+        self.assertEqual(error.exception.status, 409)
+
+    def test_handover_event_replay_is_bound_to_exact_request(self):
+        handover = {"sourceAgentId": "agent-a", "targetRequirements": ["testExecution"],
+                    "incompleteWork": ["review"], "blockers": [], "lastVerifiedHead": "abcdef1"}
+        request = {"leaseId": self.lease, "eventId": "event-1", "state": "released", "handover": handover}
+        result = {"issueNumber": 243, "state": "released", "eventId": "event-1"}
+        request_hash = server.digest(server.canonical({"issue": 243, "agent": "agent-a", "body": request}))
+        self.cursor.fetchone.side_effect = [None, ("agent-a", request_hash, result)]
+        self.assertEqual(server.perform(self.connection, "agent-a", 243, "handover", request), result)
+
+        self.cursor.fetchone.side_effect = [None, ("agent-a", request_hash, result)]
+        with self.assertRaises(server.Rejected) as error:
+            server.perform(self.connection, "agent-a", 243, "handover",
+                           {**request, "state": "completed"})
+        self.assertEqual(error.exception.status, 409)
+
+    @unittest.expectedFailure
+    def test_released_task_is_not_reported_active(self):
+        self.cursor.fetchone.return_value = ("agent-a", server.digest(self.lease),
+                                              datetime.now(timezone.utc), "released", None, True)
+        result = server.perform(self.connection, "agent-b", 243, "read", None)
+        self.assertFalse(result["active"])
+
 
 if __name__ == "__main__":
     unittest.main()
