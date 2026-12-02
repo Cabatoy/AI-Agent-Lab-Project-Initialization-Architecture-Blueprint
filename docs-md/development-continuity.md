@@ -90,6 +90,18 @@ RunWithHIC kapsam dışıdır.
   loga yazmaz. Referans, lease değerini yerel SQLite satırında tutmaya devam
   eder; bu satır bir log değildir. Özet saklama HTTPS servisinin işidir.
 
-Yerel doğrulama, üretim veya paylaşılan bir veritabanına bağlanmadan alındı:
+Yerel doğrulama, üretim veya paylaşılan bir veritabanına bağlanmadan alındı.
+Kod değişikliği `de585de9d313a005563c0b4d478695fe9faace00` üzerindedir.
 `python3 -m unittest tests/portability_contract_tests.py tests/portable_dev_coordination_tests.py`
-20 test, `OK`. Ayrıntı PR #247 açıklamasındadır. #248 dalına bu nottan yazılmadı.
+20 test, `OK`. `python3 -m py_compile tools/portable-dev/coordination.py tests/portable_dev_coordination_tests.py`
+ve `git diff --check` geçti.
+
+#248 başı `9a4093c15068194380fe85621c85bcaa49abd85a`, `git merge-tree` ile bu
+dalın üzerine metin çatışması olmadan oturur. Birleşik ağaçta
+`python3 -m unittest tests.shared_coordination_tests tests.portability_contract_tests tests.portable_dev_coordination_tests`
+41 test, `OK`. `tests.shared_coordination_integration_tests` DSN olmadığı için
+6 test atladı; atlanan test başarı sayılmaz ve bu kontrol için veritabanı
+açılmadı. #248'in continuity paragrafındaki "different payload is still a
+known follow-up" cümlesi birleşmede durur ve bu düzeltmeden sonra eskidir.
+Aynı eski takip cümlesi `tools/portable-dev/shared/README.md` içindedir.
+#248 dalına yazılmadı.
