@@ -45,18 +45,30 @@ The durable coordination reference implementation is now in
 `tools/portable-dev/coordination.py`, with restart, expiry, competing-claim,
 heartbeat, release, and duplicate-event tests in
 `tests/portable_dev_coordination_tests.py`. It is offline reference code, not
-a deployed scheduler or production coordination service. The next slice must
-define a supported adapter boundary and cold-start handover scenario. No
-particular vendor is required. A provider lacking a needed API or agent
-runtime may require a separate supported adapter or may be ineligible.
+a deployed scheduler or production coordination service. No particular vendor
+is required. A provider lacking a needed API or agent runtime may require a
+separate supported adapter or may be ineligible.
 Claims require the matching agent and lease token to renew; expired or
 reassigned tokens cannot be reused. `released` tasks can be reclaimed with a
 new token. Completed tasks are terminal. Blocked tasks require explicit recovery
 with a fresh token and a recorded evidence reference.
 
-The recovery evidence reference is for audit. A future adapter must verify
-operator authorization and validate a redacted evidence reference before
-calling `reopen_blocked()`.
+The SQLite reference does not decide who may recover a task. Its
+`evidence_reference` is only an audit string. The same event id with the same
+canonical payload and issue is an idempotent no-op. The same event id with a
+different payload or issue raises `EventConflict`, the offline equivalent of
+HTTP 409, and does not change the stored event. Lease identifiers and fencing
+material stay out of that reference's error text. The shared
+HTTPS service in `tools/portable-dev/shared/` is the authorization boundary:
+mutual TLS identifies the principal, issue scope limits the task, and
+`recoverBlocked: true` is required before `POST /v1/tasks/{issue}/recover`.
+That call checks a redacted evidence reference, stores only the lease hash,
+and refuses to put the lease identifier or fencing token in a client response.
+It is an isolated prototype, not an approved production coordinator. The
+policy flag `durable_shared_claim_store: unverified` stays in force until the
+owner approves a shared deployment. Cold-start write decisions remain a
+separate mock; do not treat this service as permission to create branches,
+pull requests, or assignments.
 
 ## Portability acceptance gate
 
@@ -96,12 +108,42 @@ Kod değişikliği `de585de9d313a005563c0b4d478695fe9faace00` üzerindedir.
 20 test, `OK`. `python3 -m py_compile tools/portable-dev/coordination.py tests/portable_dev_coordination_tests.py`
 ve `git diff --check` geçti.
 
-#248 başı `9a4093c15068194380fe85621c85bcaa49abd85a`, `git merge-tree` ile bu
-dalın üzerine metin çatışması olmadan oturur. Birleşik ağaçta
-`python3 -m unittest tests.shared_coordination_tests tests.portability_contract_tests tests.portable_dev_coordination_tests`
-41 test, `OK`. `tests.shared_coordination_integration_tests` DSN olmadığı için
-6 test atladı; atlanan test başarı sayılmaz ve bu kontrol için veritabanı
-açılmadı. #248'in continuity paragrafındaki "different payload is still a
-known follow-up" cümlesi birleşmede durur ve bu düzeltmeden sonra eskidir.
-Aynı eski takip cümlesi `tools/portable-dev/shared/README.md` içindedir.
-#248 dalına yazılmadı.
+#248 başı `9a4093c15068194380fe85621c85bcaa49abd85a` iken `git merge-tree`
+metin çatışması göstermiyordu. Bu dal, `9fa3ad9` başını force-push olmadan
+merge etti. Yukarıdaki "known follow-up" cümlesi o birleşmede düzeltildi.
+`tools/portable-dev/shared/README.md` içindeki açık takip cümlesi de
+düzeltildi. #249'un dalına yazılmadı.
+
+Faz kararı: ilk gerçek demo ücretsiz barındırılan bir API sağlayıcısı kullanır; yerel veya self-hosted sağlayıcılar faz 2'dir.
+
+## Çalışma Yöntemi ve Ajan Kullanımı — 2 Aralık 2026
+
+Bu not, HIC geliştirme oturumlarında izlenecek araç ve yöntem tercihlerini kaydeder. Mimari karar değildir.
+
+### GitHub ve kodlama ajanları
+- Kod, issue, PR ve CI sonuçları GitHub’dadır. Kullanılan ajanlar: GitHub Copilot Cloud Agent, Cursor Agent, lokal geliştirme ve AWS sandbox doğrulaması için VS Code Agent.
+- Bir işi başka bir ajana verirken şunları yaz: issue veya PR numarası, çalışma kapsamı, kabul kriterleri ve beklenen doğrulama çıktısı. Aynı iş üzerinde çalışan bir ajan varsa talimatı ona ilet; ilerlemeyi mevcut PR üzerinden takip et. Aynı işi iki ajana paralel verme.
+- Sağlayıcı seçimini erişim, maliyet ve göreve uygunluğa göre yap. Ek ücretli abonelik veya API harcaması varsayma.
+
+### Superpowers ve çalışma yöntemleri
+- **verification-before-completion**: Değişiklikten sonra ilgili testleri gerçekten çalıştır. Hangi komutun hangi sonuçla bittiğini göster. Örnek: PostgreSQL entegrasyon testi atlandıysa bunu açıkça belirt ve entegrasyonu doğrulanmış sayma. Atlanan testleri geçmiş sayma.
+- **systematic-debugging**: Sorunun kaynağı belirsizse önce hatayı yeniden gözlemle, olası nedeni test et, düzeltmeden sonra aynı kontrolü tekrar çalıştır. Düzeltme önermeden önce gözlemi tekrar et.
+- Kapsamı geniş değişikliklerde kısa plan + bağımsız branch veya worktree kullan. Merge öncesi diff ve CI incelemesi yap. Küçük değişikliklerde akışı kısa tut.
+
+### Diğer araçlar (HIC teknik bağımlılığı değil)
+- Tanıtım sitesi (runwithhic.com) için Sites prototip ve özel önizleme kullanıldı. Tasarım, mobil görünüm ve tema değişiklikleri önizlemede değerlendirilir. Yayına alma kararı ve akışı ayrıdır.
+- Görsel üretimi ve YouTube araçları HIC geliştirmesinden ayrı işlerdir. Ürünün teknik bağımlılığı olarak ele alma.
+
+### Ajan ortamında uygulama
+- İşe başlamadan önce hangi eklenti, skill ve aracın gerçekten erişilebilir olduğunu kontrol et. GitHub durumunu okuyabilmek, terminalde test çalıştırabilmek, ajana görev atayabilmek ve PR merge edebilmek ayrı yeteneklerdir. Gereken yeteneği işlem öncesi doğrula.
+- Aynı isimli skill yoksa elindeki araçlarla aynı çalışma yöntemini uygula.
+- Sonucu somut kanıtla bildir: PR bağlantısı, commit, CI sonucu veya çalıştırılmış test çıktısı. Doğrulanmamış durumu “tamamlandı” veya “çalışıyor” olarak bildirme.
+
+Bu birleşmenin yerel doğrulaması ayrılmış veritabanındadır. Offline komut
+`python3 -m unittest tests.shared_coordination_tests tests.portability_contract_tests tests.portable_dev_coordination_tests`:
+41 test, 1.736 saniye, `OK`. PostgreSQL komutu
+`bash tools/portable-dev/shared/disposable_postgres.sh start`, ardından
+`bash tools/portable-dev/shared/disposable_postgres.sh test`, ardından `stop`.
+Konteyner `postgres:16-alpine`, `127.0.0.1:54331`, veritabanı `hic_coord_test_ci`,
+`sslmode=verify-full`. `tests.shared_coordination_integration_tests`: 6 test,
+4.212 saniye, `OK`. Atlanan test yoktur. Konteyner komut sonunda silindi.
