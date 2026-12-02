@@ -1,0 +1,80 @@
+version: hic.dev-automation/v1
+status: contract-only
+scope: repository-development
+
+authority:
+  current_state:
+    - default_branch
+    - github_issues
+    - github_pull_requests
+    - github_checks
+    - commit_shas
+  historical_documents_are_not_runtime_evidence: true
+
+freeze:
+  active_until_owner_approval: true
+  eligible_issue_numbers:
+    - 242
+    - 243
+  preserve_unrelated_in_flight_work: true
+  start_new_unrelated_assignments: false
+  maximum_concurrent_coding_tasks: 2
+
+task_selection:
+  require_open_issue: true
+  require_ready_state: true
+  require_no_conflicting_pull_request: true
+  require_exclusive_durable_claim: true
+  missing_or_ambiguous_claim_state: defer
+  prefer:
+    - owner_priority
+    - unblocked
+    - dependency_ready
+    - smallest_reviewable_slice
+
+claims:
+  lease_required_before_edit: true
+  renew_before_expiry: true
+  release_with_evidence: true
+  expired_lease: recover_or_reassign
+  duplicate_claim: no_op_and_report
+  idempotency_key_required: true
+
+retries:
+  recoverable_failure_attempts: 3
+  ambiguous_write: reread_before_retry
+  repeated_failure: record_blocker_and_release
+  never_spin: true
+
+pull_requests:
+  required:
+    - exact_head_verification
+    - relevant_tests
+    - security_boundary_check
+    - reviewable_scope
+  merge_when:
+    - required_checks_pass
+    - unresolved_review_findings_absent
+    - branch_protection_allows
+    - human_approval_present_when_required
+
+forbidden:
+  - secret_values_in_repository_or_logs
+  - force_push_shared_branches
+  - bypass_branch_protection
+  - automatic_production_deploy
+  - live_migration
+  - external_data_deletion
+  - vendor_specific_required_integration
+
+events:
+  duplicate_delivery: no_op
+  stale_head: revalidate_and_stop_merge
+  ci_failure: bounded_recovery_then_blocker
+  blocked_task: release_or_suspend_without_stalling_queue
+
+validation:
+  offline_contract_tests: tests/portability_contract_tests.py
+  operational_scheduler: unverified
+  durable_shared_claim_store: unverified
+  external_provider_compatibility: unverified

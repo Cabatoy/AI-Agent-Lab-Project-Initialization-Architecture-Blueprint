@@ -1,0 +1,249 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Cabatoy/AI-Agent-Lab-Project-Initialization-Architecture-Blueprint/blob/main/contracts/development/agent-contract.v1.json",
+  "title": "HIC Provider-Neutral Development Agent Contract",
+  "type": "object",
+  "required": [
+    "contractVersion",
+    "agent",
+    "capabilities",
+    "task",
+    "status"
+  ],
+  "properties": {
+    "contractVersion": {
+      "const": "hic.dev-agent/v1"
+    },
+    "agent": {
+      "$ref": "#/$defs/agent"
+    },
+    "capabilities": {
+      "$ref": "#/$defs/capabilities"
+    },
+    "task": {
+      "$ref": "#/$defs/task"
+    },
+    "status": {
+      "$ref": "#/$defs/status"
+    },
+    "heartbeat": {
+      "$ref": "#/$defs/heartbeat"
+    },
+    "handover": {
+      "$ref": "#/$defs/handover"
+    }
+  },
+  "$defs": {
+    "agent": {
+      "type": "object",
+      "required": [
+        "agentId",
+        "providerId",
+        "credentialReference",
+        "executionEnvironment"
+      ],
+      "properties": {
+        "agentId": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9._:-]+$"
+        },
+        "providerId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Provider identity only; never used as a policy or capability shortcut."
+        },
+        "credentialReference": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A reference to externally managed credentials. Secret values are forbidden."
+        },
+        "executionEnvironment": {
+          "type": "object",
+          "required": [
+            "repository",
+            "workingDirectory",
+            "networkPolicy"
+          ],
+          "properties": {
+            "repository": {
+              "type": "string",
+              "minLength": 1
+            },
+            "workingDirectory": {
+              "type": "string",
+              "minLength": 1
+            },
+            "networkPolicy": {
+              "enum": [
+                "offline",
+                "repository-only",
+                "approved-egress"
+              ]
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "capabilities": {
+      "type": "object",
+      "required": [
+        "repositoryRead",
+        "repositoryWrite",
+        "fileInspection",
+        "codeModification",
+        "terminalExecution",
+        "testExecution",
+        "branchCreation",
+        "commitCreation",
+        "pullRequestCreation",
+        "ciInspection",
+        "codeReview",
+        "scheduling",
+        "eventAutomation",
+        "backgroundExecution"
+      ],
+      "additionalProperties": {
+        "type": "boolean"
+      }
+    },
+    "task": {
+      "type": "object",
+      "required": [
+        "issueNumber",
+        "claimId",
+        "claimState"
+      ],
+      "properties": {
+        "issueNumber": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "claimId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "claimState": {
+          "enum": [
+            "unclaimed",
+            "claimed",
+            "blocked",
+            "handover",
+            "released",
+            "completed",
+            "cancelled"
+          ]
+        },
+        "leaseExpiresAt": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "idempotencyKey": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "status": {
+      "type": "object",
+      "required": [
+        "state",
+        "observedAt"
+      ],
+      "properties": {
+        "state": {
+          "enum": [
+            "ready",
+            "working",
+            "blocked",
+            "cancelled",
+            "completed",
+            "handed-over"
+          ]
+        },
+        "observedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "heartbeat": {
+      "type": "object",
+      "required": [
+        "observedAt",
+        "leaseId"
+      ],
+      "properties": {
+        "observedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "leaseId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "handover": {
+      "type": "object",
+      "required": [
+        "sourceAgentId",
+        "targetRequirements",
+        "incompleteWork",
+        "blockers",
+        "lastVerifiedHead"
+      ],
+      "properties": {
+        "sourceAgentId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "targetRequirements": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "incompleteWork": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "blockers": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "lastVerifiedHead": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{7,64}$"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}
