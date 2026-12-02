@@ -132,14 +132,14 @@ payload veya issue `EventConflict` yükseltir; bu, HTTP 409 karşılığıdır v
 saklanan satırı değiştirmez. Lease kimliği ve fencing özeti o referansın hata
 metninde de yoktur. HTTPS servisi aynı sınırı request özetiyle uygular.
 
-#249 (`cursor/cold-start-handover-mock-2061`, `b7a5fb2`) yeniden yazılmamalı
-ve bu dala kopyalanmamalıdır. Dosyaları çakışmaz: `cold_start_mock.py`,
-`COLD_START.md`, `tests/portable_dev_cold_start_tests.py` ve
-`.github/workflows/hic-cold-start-mock.yml`. Önerilen sıra: #248 incelendikten
-sonra #249 dalını `p0/shared-coordination-service` üzerine rebase edip PR
-tabanını bu dal yapmak. Workflow şu an yalnız `main` için tetiklenir; rebase
-sırasında yığın tabanını da kapsamalı ve `COLD_START.md` içindeki " #248
-bitmedi" cümleleri güncellenmelidir.
+#249 (`cursor/cold-start-handover-mock-2061`) #248 davranışını yeniden
+yazmaz. Dosyaları çakışmadan durur: `cold_start_mock.py`, `COLD_START.md`,
+`tests/portable_dev_cold_start_tests.py` ve
+`.github/workflows/hic-cold-start-mock.yml`. Bu dal,
+`7f96abaa87da31f6b1fb479c5b2bea993dd1f8e0` başını force-push olmadan merge
+eder ve PR tabanını `p0/shared-coordination-service` yapar. Workflow `main`
+ile yığın dallarını da tetikler. Mock, GitHub yazma kapısı olarak kalır ve
+canlı paylaşılan claim servisini çalıştırmaz.
 
 Mock fixture'ları bu API'ye şöyle oturur:
 
@@ -156,9 +156,9 @@ Mock fixture'ları bu API'ye şöyle oturur:
 - `unconfirmed-branch-rules`: dal kuralı bilinmiyorsa mock, claim, heartbeat,
   handover ve recover çağrısından önce durur. Serviste bu alan yoktur.
 
-#247'deki event çakışması düzeltmesi bu dala alındı. Sıradaki iş, #249'u bu
-dalın üzerine oturtmak, sonra canlı GitHub üzerinde salt okunur bir devir
-provası ve sahibin portability onayıdır. #229 ve RunWithHIC bu kapsama girmedi.
+#247'deki event çakışması düzeltmesi bu dala alındı. #249 bu başın üzerine
+force-push olmadan oturur. Sonraki iş, canlı GitHub üzerinde salt okunur bir
+devir provası ve sahibin portability onayıdır. #229 ve RunWithHIC bu kapsama girmedi.
 Üretim veritabanı ve Developer Relay kullanılmadı.
 
 Çalışma yöntemi metni `docs-md/development-continuity.md` içindeki
