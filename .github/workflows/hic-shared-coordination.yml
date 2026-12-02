@@ -13,6 +13,19 @@ on:
       - 'contracts/development/**'
       - '.github/workflows/hic-shared-coordination.yml'
       - '.github/workflows/hic-portability-contracts.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'tools/portable-dev/shared/**'
+      - 'tools/portable-dev/coordination.py'
+      - 'tests/shared_coordination_tests.py'
+      - 'tests/shared_coordination_integration_tests.py'
+      - 'tests/portability_contract_tests.py'
+      - 'tests/portable_dev_coordination_tests.py'
+      - 'docs-md/development-continuity.md'
+      - 'contracts/development/**'
+      - '.github/workflows/hic-shared-coordination.yml'
+      - '.github/workflows/hic-portability-contracts.yml'
   workflow_dispatch:
 
 permissions:

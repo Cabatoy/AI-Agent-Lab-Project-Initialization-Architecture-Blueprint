@@ -11,6 +11,16 @@ on:
       - 'tests/portable_dev_coordination_tests.py'
       - 'tools/portable-dev/**'
       - '.github/workflows/hic-portability-contracts.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'AGENTS.md'
+      - 'contracts/development/**'
+      - 'docs-md/development-continuity.md'
+      - 'tests/portability_contract_tests.py'
+      - 'tests/portable_dev_coordination_tests.py'
+      - 'tools/portable-dev/**'
+      - '.github/workflows/hic-portability-contracts.yml'
   workflow_dispatch:
 
 permissions:

@@ -1,6 +1,5 @@
--- HIC normalized user identity foundation — MANUAL, opt-in additive migration.
--- Never applied by Control Plane startup. Apply only to a disposable database
--- until a separately reviewed authentication rollout explicitly adopts it.
+-- Versioned product migration applied by the Control Plane migration runner.
+-- HIC normalized user identity foundation.
 
 CREATE TABLE user_identities (
   id uuid PRIMARY KEY,

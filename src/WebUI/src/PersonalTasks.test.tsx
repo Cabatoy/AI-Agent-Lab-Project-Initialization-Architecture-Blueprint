@@ -24,6 +24,8 @@ it('creates, lists and opens an account task without calling the shared preview 
     }
     if (url === '/api/personal/tasks') return Response.json(created ? [task] : []);
     if (url === `/api/personal/tasks/${task.id}`) return Response.json(task);
+    if (url === '/api/personal/providers') return Response.json([]);
+    if (url === `/api/personal/tasks/${task.id}/runs`) return Response.json([]);
     throw new Error(`Unexpected request: ${url}`);
   });
   vi.stubGlobal('fetch', fetchMock);
@@ -93,4 +95,66 @@ it('blocks repeat creation after an uncertain result until the list is refreshed
   expect(screen.getByRole('button', { name: 'Create personal draft' })).toBeDisabled();
   fireEvent.click(screen.getByRole('button', { name: 'Refresh personal tasks' }));
   await waitFor(() => expect(screen.getByRole('button', { name: 'Create personal draft' })).toBeEnabled());
+});
+
+it('runs only after an explicit hosted choice and keeps phase 2 providers disabled', async () => {
+  let quotaExceeded = false;
+  const providers = [
+    { id: 'groq', displayName: 'Groq', availability: 'hosted-free', selectable: true, requiresKey: true, defaultModel: 'openai/gpt-oss-20b', endpointHost: 'api.groq.com', limitNote: 'Free hosted quota is on the provider account page.' },
+    { id: 'gemini', displayName: 'Google Gemini API', availability: 'hosted-free', selectable: true, requiresKey: true, defaultModel: 'gemini-3.5-flash-lite', endpointHost: 'generativelanguage.googleapis.com', limitNote: 'Free tier.' },
+    { id: 'openrouter', displayName: 'OpenRouter free router', availability: 'hosted-free', selectable: true, requiresKey: true, defaultModel: 'openrouter/free', endpointHost: 'openrouter.ai', limitNote: 'Free route.' },
+    { id: 'offline-mock', displayName: 'Offline verification', availability: 'offline-verification', selectable: true, requiresKey: false, defaultModel: null, endpointHost: null, limitNote: 'Tests only.' },
+    { id: 'local-ollama', displayName: 'Ollama (local)', availability: 'reserved-local', selectable: false, requiresKey: false, defaultModel: null, endpointHost: null, limitNote: 'Phase 2.' },
+  ];
+  const run = {
+    id: 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', taskId: task.id, providerId: 'groq', status: 'Executing',
+    output: null, errorCode: null, createdAtUtc: task.createdAtUtc, completedAtUtc: null,
+  };
+  vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request, options?: RequestInit) => {
+    const url = String(input);
+    if (url === '/api/auth/session') return Response.json({ authenticated: true, user });
+    if (url === '/api/account/me') return Response.json(user);
+    if (url === '/api/personal/conversations') return Response.json([]);
+    if (url === '/api/auth/csrf') return Response.json({ requestToken: 'csrf-token' });
+    if (url === '/api/personal/tasks') return Response.json([task]);
+    if (url === `/api/personal/tasks/${task.id}`) return Response.json(task);
+    if (url === '/api/personal/providers') return Response.json(providers);
+    if (url === `/api/personal/tasks/${task.id}/runs` && options?.method === 'POST') {
+      const body = JSON.parse(String(options.body));
+      expect(options.headers).toMatchObject({ 'X-HIC-CSRF': 'csrf-token' });
+      if (body.apiKey) {
+        expect(body).toEqual({ providerId: 'groq', apiKey: 'synthetic-provider-key' });
+        return Response.json({ ...run, status: 'Completed', output: 'user-key-result', completedAtUtc: task.createdAtUtc }, { status: 201 });
+      }
+      expect(body).toEqual({ providerId: 'groq' });
+      if (quotaExceeded) return Response.json({ error: 'provider-quota-exceeded' }, { status: 429 });
+      return Response.json(run, { status: 201 });
+    }
+    if (url === `/api/personal/tasks/${task.id}/runs`) return Response.json([]);
+    throw new Error(`Unexpected request: ${url}`);
+  }));
+  render(<App />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Private draft' }));
+  const provider = await screen.findByLabelText('Provider');
+  expect(provider).toHaveValue('');
+  for (const name of ['Groq', 'Google Gemini API', 'OpenRouter free router'])
+    expect(screen.getByRole('option', { name })).toBeEnabled();
+  expect(screen.getByRole('option', { name: 'Ollama (local) — phase 2' })).toBeDisabled();
+  expect(screen.queryByRole('option', { name: 'Offline verification' })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Run with selected provider' })).toBeDisabled();
+  fireEvent.change(provider, { target: { value: 'groq' } });
+  const keyField = screen.getByLabelText('Provider key');
+  expect(keyField).toHaveAttribute('type', 'password');
+  expect(keyField).toHaveAttribute('autocomplete', 'off');
+  fireEvent.click(screen.getByRole('button', { name: 'Run with selected provider' }));
+  expect(await screen.findByText('Executing · groq')).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText('Provider key'), { target: { value: 'synthetic-provider-key' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Run with selected provider' }));
+  expect(await screen.findByText('user-key-result')).toBeInTheDocument();
+  expect(screen.getByLabelText('Provider key')).toHaveValue('');
+  quotaExceeded = true;
+  fireEvent.click(screen.getByRole('button', { name: 'Run with selected provider' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'The daily shared provider limit for this account has been reached. Try again after midnight UTC or use your own provider key.',
+  );
 });

@@ -111,12 +111,10 @@ port; diğer ortamlarda HTTPS). Local Compose bunu `.env` dosyasındaki
 `HIC_AUTH_TRUSTED_ORIGIN` ile Control Plane'e aktarır; UI portu değiştirilirse
 bu değeri de güncelleyin.
 Değer eksik veya geçersizse login/logout fail-closed olarak devre dışıdır.
-`012-hic-user-sessions.sql`, `010-user-identities.sql` ve
-`011-local-credentials.sql` sonrasında yalnız elle uygulanacak additive
-migration'dır; Control Plane başlangıcında otomatik çalışmaz. Bu login
-kontratı için Web UI login ekranı ve kişisel görev entegrasyonu vardır.
-Kişisel görevler için `010-user-identities.sql` sonrasında
-`014-personal-tasks.sql` gereklidir; uygulama migration'ı otomatik çalıştırmaz.
+Ürün migration'ları `010`–`015`, `017`–`019` Control Plane başlangıcında
+varsayılan olarak otomatik uygulanır; managed stack bunları Control Plane'den
+önce aynı runner ile çalıştırır. Bu login kontratı için Web UI login ekranı
+ve kişisel görev entegrasyonu vardır.
 
 Bu sınırlı auth işi genel authentication veya authorization tamamlandı demek
 değildir ve Control Plane'i doğrudan erişime karşı korumaz. `/account/me`
@@ -135,7 +133,8 @@ Local Runner için Control Plane ortamında en az 32 kriptografik rastgele
 byte'ın Base64 değeri olan `HIC_LOCAL_OPERATOR_TOKEN` ve sabit, boş olmayan
 GUID `HIC_LOCAL_OPERATOR_ID` ayrıca yapılandırılmalıdır. Bu token'ı repoya,
 terminal kaydına veya issue'lara yazmayın. Control Plane schema v4'ü otomatik
-uygulamaz; [004-local-health-runner.sql](../../src/ControlPlane/Migrations/004-local-health-runner.sql)
+uygulamaz; `003` ve `004` ayrı onay gerektiren migration'lardır ve ürün
+migration runner'ına dahil değildir. [004-local-health-runner.sql](../../src/ControlPlane/Migrations/004-local-health-runner.sql)
 yalnız açıkça onaylanmış disposable test veritabanında ve
 `psql --single-transaction --set ON_ERROR_STOP=1 --file ...` ile atomik olarak
 uygulanmalıdır. v4 yoksa

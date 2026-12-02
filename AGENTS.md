@@ -11,6 +11,9 @@ The provider-neutral machine-readable contracts are in
 `python3 -m unittest tests/portability_contract_tests.py` after changing
 those contracts or their governing documentation.
 
+For AWS sandbox access and browser testing from Windows, follow the
+[HIC AWS sandbox runbook](docs-md/aws-sandbox-runbook.md).
+
 ## Authority and safety
 
 - Current explicit owner decisions and approved repository policy control scope. Preserve restrictive safety/approval gates; if older instructions conflict, document the discrepancy and seek resolution rather than silently broadening permissions.

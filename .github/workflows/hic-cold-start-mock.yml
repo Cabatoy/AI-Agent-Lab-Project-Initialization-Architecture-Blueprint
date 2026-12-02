@@ -14,6 +14,13 @@ on:
       - 'tools/portable-dev/COLD_START.md'
       - 'tests/portable_dev_cold_start_tests.py'
       - '.github/workflows/hic-cold-start-mock.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'tools/portable-dev/cold_start_mock.py'
+      - 'tools/portable-dev/COLD_START.md'
+      - 'tests/portable_dev_cold_start_tests.py'
+      - '.github/workflows/hic-cold-start-mock.yml'
   workflow_dispatch:
 
 permissions:

@@ -4,6 +4,7 @@ using System.Net.Http.Headers;
 using System.Net.Http;
 using System.Text;
 using System.Text.Json;
+using Hic.JobProviders;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using StackExchange.Redis;
@@ -23,20 +24,29 @@ internal sealed class Worker : BackgroundService
     private readonly string _deadLetterQueueKey;
     private readonly ModelOptions _modelOptions;
     private readonly IModelClient _modelClient;
+    private readonly PersonalJobWorker _personalJobs;
     private readonly Guid _workerId = Guid.NewGuid();
     private readonly ConcurrentDictionary<Guid, DateTime> _inFlightTasks = new();
 
-    public Worker(ILogger<Worker> logger) : this(logger, null) { }
+    public Worker(ILogger<Worker> logger) : this(logger, null, null, null, null) { }
 
     internal Worker(ILogger<Worker> logger, IModelClient? modelClient)
+        : this(logger, modelClient, null, null, null) { }
+
+    internal Worker(
+        ILogger<Worker> logger,
+        IModelClient? modelClient,
+        PersonalJobWorker? personalJobs,
+        ModelOptions? modelOptions,
+        string? controlPlaneUrl)
     {
         _logger = logger;
-        _controlPlaneUrl = Environment.GetEnvironmentVariable("CONTROL_PLANE_URL") ?? "http://localhost:8080";
+        _controlPlaneUrl = (controlPlaneUrl ?? Environment.GetEnvironmentVariable("CONTROL_PLANE_URL") ?? "http://localhost:8080").TrimEnd('/');
         _redisConnectionString = Environment.GetEnvironmentVariable("ConnectionStrings__Redis") ?? "localhost:6379";
         _queueKey = Environment.GetEnvironmentVariable("TASK_QUEUE_KEY") ?? "agentlab:task-queue";
         _deadLetterQueueKey = Environment.GetEnvironmentVariable("TASK_DEAD_LETTER_QUEUE_KEY") ?? "agentlab:task-queue:dead-letter";
 
-        _modelOptions = new ModelOptions(
+        _modelOptions = modelOptions ?? new ModelOptions(
             Provider: Environment.GetEnvironmentVariable("MODEL_PROVIDER") ?? "disabled",
             Endpoint: Environment.GetEnvironmentVariable("MODEL_ENDPOINT"),
             Model: Environment.GetEnvironmentVariable("MODEL_NAME") ?? "",
@@ -44,6 +54,7 @@ internal sealed class Worker : BackgroundService
             TimeoutSeconds: ParseTimeout(Environment.GetEnvironmentVariable("MODEL_TIMEOUT_SECONDS")));
 
         _modelClient = modelClient ?? CreateModelClient(_modelOptions, _logger);
+        _personalJobs = personalJobs ?? new PersonalJobWorker(new JobProviderClient(), new EnvironmentJobProviderKeySource());
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -66,9 +77,10 @@ internal sealed class Worker : BackgroundService
                     continue;
                 }
 
-                if (!Guid.TryParse(taskIdValue.ToString(), out var taskId))
+                var raw = taskIdValue.ToString();
+                if (!Guid.TryParse(raw, out var taskId))
                 {
-                    _logger.LogWarning("Invalid task id in queue: {TaskIdValue}", taskIdValue.ToString());
+                    await ProcessPersonalJobAsync(http, raw, stoppingToken);
                     continue;
                 }
 
@@ -135,6 +147,70 @@ internal sealed class Worker : BackgroundService
         return new DeadLetterMessage(taskId,
             execution.Result.IsTransient ? "model-transient-failure-retry-exhausted" : "model-permanent-failure",
             execution.Result.ErrorMessage, execution.AttemptCount, DateTime.UtcNow, "Worker.GenerateWithRetryAsync");
+    }
+
+    internal async Task ProcessPersonalJobAsync(HttpClient http, string raw, CancellationToken cancellationToken)
+    {
+        if (!PersonalJobQueue.TryParse(raw, out var parsed, out var errorCode) || parsed is null)
+        {
+            if (parsed is null || errorCode is null)
+            {
+                _logger.LogWarning("Queue entry is not a personal job.");
+                return;
+            }
+
+            _logger.LogWarning("Personal job queue entry was rejected. RunId={RunId}, Code={Code}", parsed.RunId, errorCode);
+            await PostPersonalResultAsync(http, parsed, PersonalJobWorkerResult.Fail(errorCode), cancellationToken);
+            return;
+        }
+
+        var message = parsed;
+
+        PersonalJobWorkerResult result;
+        try
+        {
+            result = await _personalJobs.ExecuteAsync(message, cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning("Personal job execution failed. RunId={RunId}, ErrorType={ErrorType}", message.RunId, ex.GetType().Name);
+            result = PersonalJobWorkerResult.Fail("provider-request-failed");
+        }
+
+        _logger.LogInformation(
+            "Personal job finished. RunId={RunId}, ProviderId={ProviderId}, Status={Status}, ErrorCode={ErrorCode}",
+            message.RunId, message.ProviderId, result.Status, result.ErrorCode);
+        await PostPersonalResultAsync(http, message, result, cancellationToken);
+    }
+
+    private async Task PostPersonalResultAsync(HttpClient http, PersonalJobQueueMessage message, PersonalJobWorkerResult result, CancellationToken cancellationToken)
+    {
+        var payload = JsonSerializer.Serialize(new
+        {
+            ownerId = message.OwnerId,
+            status = result.Status,
+            output = result.Output,
+            errorCode = result.ErrorCode
+        }, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        try
+        {
+            using var content = new StringContent(payload, Encoding.UTF8, "application/json");
+            using var response = await http.PostAsync($"{_controlPlaneUrl}/personal/runs/{message.RunId}/result", content, cancellationToken);
+            if (!response.IsSuccessStatusCode)
+                _logger.LogWarning("Personal job result was not accepted. RunId={RunId}, Code={Code}", message.RunId, (int)response.StatusCode);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning("Personal job result was not confirmed. RunId={RunId}, ErrorType={ErrorType}", message.RunId, ex.GetType().Name);
+        }
     }
 
     internal async Task<ExecutionClaimResult> ClaimExecutionAsync(HttpClient http, Guid taskId,

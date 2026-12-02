@@ -1,4 +1,5 @@
--- Manual, opt-in migration. Requires 010-user-identities.sql.
+-- Versioned product migration applied by the Control Plane migration runner.
+-- Requires 010-user-identities.sql.
 -- Legacy preview tasks remain separate and are not assigned to any account.
 CREATE TABLE hic_personal_tasks (
   id uuid PRIMARY KEY,
