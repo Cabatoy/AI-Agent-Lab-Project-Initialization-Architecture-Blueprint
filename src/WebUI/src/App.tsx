@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  api, type Health, type PersonalConversation, type PersonalTask, type Plan, type Task,
+  api, type Health, type PersonalConversation, type PersonalTask, type Task,
 } from './api';
 import { CommandCenter } from './CommandCenter';
 import { LocalRunnerWorkflow } from './LocalRunnerWorkflow';
@@ -11,7 +11,7 @@ import { Status } from './components';
 import { AuthExperience } from './AuthExperience';
 import { readState, useDashboard } from './useDashboard';
 
-type Page = 'Command Center' | 'Planning' | 'Local Runner' | 'Dashboard' | 'Overview' | 'Tasks' | 'Plans' | 'Agents' | 'Models & Providers' | 'Approvals';
+type Page = 'Command Center' | 'Planning' | 'Local Runner' | 'Dashboard' | 'Overview' | 'Tasks' | 'Agents' | 'Models & Providers' | 'Approvals';
 type Resource<T> = { data: T | null; error: string | null };
 const pages: { name: Page; icon: string }[] = [
   { name: 'Command Center', icon: '⌘' },
@@ -19,7 +19,7 @@ const pages: { name: Page; icon: string }[] = [
   { name: 'Local Runner', icon: '▶' },
   { name: 'Dashboard', icon: '◫' },
   { name: 'Overview', icon: '◫' }, { name: 'Tasks', icon: '▤' },
-  { name: 'Plans', icon: '◇' }, { name: 'Agents', icon: '⬡' },
+  { name: 'Agents', icon: '⬡' },
   { name: 'Models & Providers', icon: '◈' }, { name: 'Approvals', icon: '✓' },
 ];
 const subtitles: Partial<Record<Page, string>> = {
@@ -29,7 +29,6 @@ const subtitles: Partial<Record<Page, string>> = {
   Dashboard: 'Review personal tasks and conversations from your authenticated account.',
   Overview: 'Your local software factory, in view.',
   Tasks: 'Inspect task state from the Control Plane.',
-  Plans: 'Review available execution plans.',
 };
 const initial = <T,>(): Resource<T> => ({ data: null, error: null });
 const displayDate = (value: string) => new Date(value).toLocaleString();
@@ -155,16 +154,15 @@ export function DeveloperPreview({ onBack }: { onBack?: () => void } = {}) {
   const [page, setPage] = useState<Page>('Overview');
   const [health, setHealth] = useState<Resource<Health>>(initial);
   const [tasks, setTasks] = useState<Resource<Task[]>>(initial);
-  const [plans, setPlans] = useState<Resource<Plan[]>>(initial);
   const [loading, setLoading] = useState(true);
   const [lastRefresh, setLastRefresh] = useState<Date | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const pageTitle = useRef<HTMLHeadingElement>(null);
   const refresh = useCallback(async () => {
     setLoading(true);
-    const [h, t, p] = await Promise.allSettled([api.health(), api.tasks(), api.plans()]);
-    setHealth(fromResult(h)); setTasks(fromResult(t)); setPlans(fromResult(p));
-    if (h.status === 'fulfilled' && t.status === 'fulfilled' && p.status === 'fulfilled') setLastRefresh(new Date());
+    const [h, t] = await Promise.allSettled([api.health(), api.tasks()]);
+    setHealth(fromResult(h)); setTasks(fromResult(t));
+    if (h.status === 'fulfilled' && t.status === 'fulfilled') setLastRefresh(new Date());
     setLoading(false);
     return t.status === 'fulfilled';
   }, []);
@@ -179,7 +177,7 @@ export function DeveloperPreview({ onBack }: { onBack?: () => void } = {}) {
     <aside className="preview-boundary" role="note" aria-label="Developer preview boundary">
       <div>
         <strong>Developer preview — not a private user workspace.</strong>
-        <p>Tasks, plans, Command Center, Planning and Local Runner are unprotected local preview features and are not scoped to your account.</p>
+        <p>Tasks, Command Center, Planning and Local Runner are unprotected local preview features and are not scoped to your account.</p>
       </div>
       {onBack && <button className="secondary" onClick={onBack}>Return to sign in or account</button>}
     </aside>
@@ -216,8 +214,7 @@ export function DeveloperPreview({ onBack }: { onBack?: () => void } = {}) {
       {page === 'Overview' && <>
         <div className="metrics"><section className="metric"><span className="label">CONTROL PLANE</span><strong>{health.error ? 'Unavailable' : health.data ? (connected ? 'Connected' : 'Unexpected response') : 'Checking…'}</strong>
           <p>{health.error ?? 'Health endpoint only · not a dependency health check'}</p></section>
-          <section className="metric"><span className="label">TOTAL TASKS</span><strong>{tasks.data ? tasks.data.length : '—'}</strong><p>{tasks.error ?? 'Reported by Control Plane'}</p></section>
-          <section className="metric"><span className="label">EXECUTION PLANS</span><strong>{plans.data ? plans.data.length : '—'}</strong><p>{plans.error ?? 'Reported by Control Plane'}</p></section></div>
+          <section className="metric"><span className="label">TOTAL TASKS</span><strong>{tasks.data ? tasks.data.length : '—'}</strong><p>{tasks.error ?? 'Reported by Control Plane'}</p></section></div>
         <div className="overview-grid"><section className="panel"><div className="panel-heading"><div><p className="eyebrow">TASK INVENTORY</p><h2>Status distribution</h2></div><span className="outline-badge">LIVE DATA</span></div>
           {tasks.error ? <div className="notice error" role="alert">{tasks.error}</div> : !counts ? <div className="notice">Loading task status…</div>
             : !Object.keys(counts).length ? <div className="notice">No task statuses to display.</div>
@@ -234,12 +231,6 @@ export function DeveloperPreview({ onBack }: { onBack?: () => void } = {}) {
       {page === 'Tasks' && <>{selected && <Detail key={selected} id={selected} onClose={() => { setSelected(null); pageTitle.current?.focus(); }} />}<section className="panel">
         <div className="panel-heading"><div><p className="eyebrow">CONTROL PLANE</p><h2>All tasks</h2></div><span className="outline-badge">{tasks.data ? `${tasks.data.length} TASKS` : 'UNAVAILABLE'}</span></div>
         <State resource={tasks} loading={loading} empty="No tasks yet.">{data => <TaskTable tasks={data} onSelect={selectTask} />}</State></section></>}
-      {page === 'Plans' && <section className="panel"><div className="panel-heading"><div><p className="eyebrow">CONTROL PLANE</p><h2>Execution plans</h2></div><span className="outline-badge">READ ONLY</span></div>
-        <p className="muted small">Task relationships and dependency graphs are not exposed by the current plans API.</p>
-        <State resource={plans} loading={loading} empty="No plans yet.">{data => <div className="plan-list">{data.map(plan => <article className="plan" key={plan.id}>
-          <div className="plan-top"><div><h3>{plan.requestTitle}</h3><span className="identifier">{plan.id}</span></div><Status value={plan.status} /></div>
-          <p className="preserve">{plan.planSummary}</p><div className="plan-meta"><span>Project: {plan.projectKey ?? 'Not provided'}</span><span>Created: {displayDate(plan.createdAtUtc)}</span></div>
-          {plan.requestDescription && <p className="muted preserve">{plan.requestDescription}</p>}</article>)}</div>}</State></section>}
       {['Agents', 'Models & Providers', 'Approvals'].includes(page) && <Planned page={page} />}
       <footer>HIC LOCAL DASHBOARD <span>·</span> CONTROL PLANE IS THE SOURCE OF TRUTH</footer>
       </div>

@@ -64,7 +64,7 @@ machine IP'si veya uzak bir API bu sürümde desteklenmez; güvenli bir loopback
 erişimi ayrıca mevcut değilse altyapıyı değiştirmeden API erişimi kullanılamaz.
 
 Geliştirme proxy'si yalnız allowlist edilmiş GET yollarını (`/health`, `/tasks`,
-`/tasks/{guid}`, `/plans`, `/auth/csrf`, `/auth/session`, `/account/me`) ve
+`/tasks/{guid}`, `/auth/csrf`, `/auth/session`, `/account/me`) ve
 `POST /api/tasks` yolunu iletir. `/api/personal/tasks` için oturuma bağlı GET
 ve CSRF korumalı POST, `/api/personal/tasks/{id}` için yalnız GET iletilir;
 yalnız user session ve antiforgery cookie'leri aktarılır. Kişisel görev
@@ -200,13 +200,11 @@ Testler sentetik yanıtlarla ve sahte upstream sunucusuyla çalışır; gerçek 
   durumunu, kalıcı audit event'lerini ve kategorize edilmiş sonucu gösterir.
   Task status Draft kalır; Agent Worker, provider, model, shell ve arbitrary
   action çağrısı yoktur. Runner schema v4 yoksa endpoint'ler çalışmaz.
-- **Overview:** `/health`, `/tasks`, `/plans`; durum sayıları, son task'lar ve
-  üç isteğin tümünün son başarılı refresh zamanı. Health yalnız API'nin health
+- **Overview:** `/health`, `/tasks`; durum sayıları, son task'lar ve
+  iki isteğin tümünün son başarılı refresh zamanı. Health yalnız API'nin health
   yanıtıdır, PostgreSQL/Redis/Worker sağlık garantisi değildir.
 - **Tasks:** `/tasks` ve `/tasks/{id}`; mevcut durum, deneme sayısı, sonuç ve
   hata alanları. Audit/execution geçmişi bu read API'de mevcut değildir.
-- **Plans:** `/plans`; gerçek plan alanları. Plan–task ilişkileri ve dependency
-  graph API tarafından sunulmaz.
 - **Agents**, **Models & Providers**, **Approvals:** yalnız gelecek yetenekleri
   açıklayan placeholder ekranlar; onay/ret düğmesi veya model çağrısı yoktur.
 - Local Runner'daki sabit, insan-onaylı `system.health` run'ı dışında task

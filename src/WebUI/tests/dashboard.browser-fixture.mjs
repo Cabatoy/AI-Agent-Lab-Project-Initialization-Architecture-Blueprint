@@ -35,7 +35,6 @@ const server = createServer(async (req, res) => {
     if (url.pathname === '/api/health') json({ status: 'ok', service: 'control-plane' });
     else if (url.pathname === '/api/tasks') json(scenario === 'empty' ? [] : [task]);
     else if (url.pathname === `/api/tasks/${task.id}`) json(task);
-    else if (url.pathname === '/api/plans') json([]);
     else if (url.pathname === '/api/diagnostics/local') json(diagnostics);
     else json({ error: 'No synthetic endpoint' }, 404);
     return;

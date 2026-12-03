@@ -33,7 +33,6 @@ describe('authenticated Dashboard reads', () => {
       .mockResolvedValue(account);
     const health = vi.spyOn(api, 'health');
     const tasks = vi.spyOn(api, 'tasks');
-    const plans = vi.spyOn(api, 'plans');
     const diagnostics = vi.spyOn(api, 'localDiagnostics');
     const { result } = renderHook(() => useDashboard());
 
@@ -50,7 +49,6 @@ describe('authenticated Dashboard reads', () => {
     expect(result.current.conversations.data).toEqual([conversation]);
     expect(health).not.toHaveBeenCalled();
     expect(tasks).not.toHaveBeenCalled();
-    expect(plans).not.toHaveBeenCalled();
     expect(diagnostics).not.toHaveBeenCalled();
   });
 

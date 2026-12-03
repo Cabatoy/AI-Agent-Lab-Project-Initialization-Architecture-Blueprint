@@ -8,7 +8,7 @@ vi.mock('./api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./api')>();
   return { ...actual, api: {
     currentUser: vi.fn(), personalTasks: vi.fn(), personalConversations: vi.fn(),
-    health: vi.fn(), tasks: vi.fn(), task: vi.fn(), plans: vi.fn(), createTask: vi.fn(),
+    health: vi.fn(), tasks: vi.fn(), task: vi.fn(), createTask: vi.fn(),
     localDiagnostics: vi.fn(), inspectNativeWorkspace: vi.fn(),
   } };
 });
@@ -29,7 +29,6 @@ beforeEach(() => {
   window.localStorage.clear();
   vi.mocked(api.health).mockResolvedValue({ status: 'ok', service: 'control-plane' });
   vi.mocked(api.tasks).mockResolvedValue([]);
-  vi.mocked(api.plans).mockResolvedValue([]);
   vi.mocked(api.task).mockResolvedValue(item);
   vi.mocked(api.currentUser).mockResolvedValue(null);
   vi.mocked(api.personalTasks).mockResolvedValue([]);
@@ -38,6 +37,16 @@ beforeEach(() => {
 afterEach(() => { cleanup(); window.localStorage.clear(); vi.clearAllMocks(); });
 
 describe('dashboard', () => {
+  it('loads health and tasks without the removed Plans surface', async () => {
+    vi.mocked(api.tasks).mockResolvedValue([item]);
+    render(<App />);
+    expect(await screen.findByText('Connected')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Actual task' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Plans' })).not.toBeInTheDocument();
+    expect(screen.queryByText('EXECUTION PLANS')).not.toBeInTheDocument();
+    expect(screen.queryByText('Not yet available')).not.toBeInTheDocument();
+  });
+
   it('shows personal data only through the authenticated account APIs', async () => {
     vi.mocked(api.currentUser).mockResolvedValue(user);
     vi.mocked(api.personalTasks).mockResolvedValue([personalTask]);
@@ -47,7 +56,6 @@ describe('dashboard', () => {
     const publicCalls = [
       vi.mocked(api.health).mock.calls.length,
       vi.mocked(api.tasks).mock.calls.length,
-      vi.mocked(api.plans).mock.calls.length,
     ];
 
     fireEvent.click(screen.getByRole('button', { name: 'Dashboard' }));
@@ -58,7 +66,6 @@ describe('dashboard', () => {
     expect(api.personalConversations).toHaveBeenCalledTimes(1);
     expect(api.health).toHaveBeenCalledTimes(publicCalls[0]);
     expect(api.tasks).toHaveBeenCalledTimes(publicCalls[1]);
-    expect(api.plans).toHaveBeenCalledTimes(publicCalls[2]);
   });
 
   it('shows loading, then real empty states and a successful refresh timestamp', async () => {
@@ -67,9 +74,6 @@ describe('dashboard', () => {
     expect(await screen.findByText('No tasks yet.')).toBeInTheDocument();
     expect(screen.getByText('Connected')).toBeInTheDocument();
     expect(screen.queryByText('Not yet available')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Plans' }));
-    expect(screen.getByText('No plans yet.')).toBeInTheDocument();
-    expect(screen.getByText(/Task relationships and dependency graphs are not exposed/)).toBeInTheDocument();
   });
   it('shows failures instead of presenting them as empty results', async () => {
     vi.mocked(api.tasks).mockRejectedValue(new Error('Control Plane is unreachable.'));
@@ -134,15 +138,9 @@ describe('dashboard', () => {
     expect(screen.getByText('Second result')).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Second task' })).toHaveFocus();
   });
-  it('shows actual plans and read-only placeholders without action buttons', async () => {
-    vi.mocked(api.plans).mockResolvedValue([{ id: item.id, projectKey: null, requestTitle: 'Actual plan',
-      requestDescription: null, status: 'Proposed', planSummary: 'Actual summary',
-      createdAtUtc: item.createdAtUtc, updatedAtUtc: item.updatedAtUtc }]);
+  it('shows read-only placeholders without action buttons', async () => {
     render(<App />);
     await screen.findByText('Connected');
-    fireEvent.click(screen.getByRole('button', { name: 'Plans' }));
-    expect(screen.getByText('Actual plan')).toBeInTheDocument();
-    expect(screen.getByText('Actual summary')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Approvals/ }));
     expect(screen.getByText('Approvals are read-only')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /approve|reject/i })).not.toBeInTheDocument();
@@ -389,8 +387,8 @@ describe('command center', () => {
   it('preserves typed input across navigation and keeps other pages working', async () => {
     const { request } = await openCommandCenter();
     fireEvent.change(request, { target: { value: 'Unsent draft' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Plans' }));
-    expect(screen.getByText('No plans yet.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Tasks' }));
+    expect(screen.getByText('No tasks yet.')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Overview' }));
     expect(screen.getByText('Connected')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Command Center' }));
