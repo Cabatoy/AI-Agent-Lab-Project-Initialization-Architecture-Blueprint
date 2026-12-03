@@ -62,6 +62,7 @@ var redisConnectionString = builder.Configuration.GetConnectionString("Redis") ?
 var trustedAuthOrigin = HicAuthRequestGuard.NormalizeTrustedOrigin(
     builder.Configuration["HIC_AUTH_TRUSTED_ORIGIN"], builder.Environment.IsDevelopment());
 var userSessionStore = new HicUserSessionStore(postgresConnectionString);
+HicAuthDataProtection.Configure(builder);
 var cookieSecurePolicy = !builder.Environment.IsDevelopment() ||
     trustedAuthOrigin?.StartsWith("https://", StringComparison.OrdinalIgnoreCase) == true
     ? CookieSecurePolicy.Always
@@ -73,7 +74,7 @@ builder.Services.AddAuthentication(HicUserSession.Scheme)
     {
         options.Cookie.Name = HicUserSession.CookieName;
         options.Cookie.HttpOnly = true;
-        options.Cookie.SameSite = SameSiteMode.Strict;
+        options.Cookie.SameSite = SameSiteMode.Lax;
         options.Cookie.SecurePolicy = cookieSecurePolicy;
         options.Cookie.Path = "/";
         options.Cookie.IsEssential = true;
@@ -279,7 +280,7 @@ app.MapPost("/auth/login", async (HttpContext context, HicUserLoginRequest reque
     var principal = new ClaimsPrincipal(new ClaimsIdentity(claims, HicUserSession.Scheme));
     await context.SignInAsync(HicUserSession.Scheme, principal, new AuthenticationProperties
     {
-        IsPersistent = false,
+        IsPersistent = true,
         AllowRefresh = false,
         IssuedUtc = now,
         ExpiresUtc = expiresAt
