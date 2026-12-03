@@ -39,9 +39,9 @@ internal static class PasswordRecoveryEndpoints
                     {
                         await sender.SendAsync(intent, cancellationToken);
                     }
-                    catch (TransactionalMailValidationException)
+                    catch (Exception)
                     {
-                        app.Logger.LogError("Password recovery mail was rejected; details withheld.");
+                        app.Logger.LogError("Password recovery mail delivery failed; details withheld.");
                         await resetStore.CancelAsync(user.Id, token, CancellationToken.None);
                     }
                 }

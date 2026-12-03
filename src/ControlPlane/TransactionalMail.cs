@@ -108,7 +108,7 @@ public sealed record TransactionalMailSendResult(
 
 public interface ITransactionalMailSender
 {
-    bool IsConfigured => true;
+    bool IsConfigured { get; }
 
     Task<TransactionalMailSendResult> SendAsync(
         MailIntent intent,
@@ -312,6 +312,8 @@ public sealed class CaptureTransactionalMailSink : ITransactionalMailSender
 
     public IReadOnlyCollection<CapturedMail> Captures =>
         _captures.Values.ToArray();
+
+    public bool IsConfigured => true;
 
     public Task<TransactionalMailSendResult> SendAsync(
         MailIntent intent,
