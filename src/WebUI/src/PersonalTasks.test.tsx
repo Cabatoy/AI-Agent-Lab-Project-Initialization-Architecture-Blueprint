@@ -57,6 +57,50 @@ it('clears task content and returns to sign in on an expired personal request', 
   expect(screen.queryByText('Private draft')).not.toBeInTheDocument();
 });
 
+it('shows each run in the personal task history', async () => {
+  const runs = [
+    { id: 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', taskId: task.id, providerId: 'groq', status: 'Completed',
+      output: 'Recent result', errorCode: null, createdAtUtc: task.createdAtUtc, completedAtUtc: task.createdAtUtc },
+    { id: 'cccccccc-cccc-cccc-cccc-cccccccccccc', taskId: task.id, providerId: 'gemini', status: 'Failed',
+      output: null, errorCode: 'provider-request-failed', createdAtUtc: task.createdAtUtc, completedAtUtc: task.createdAtUtc },
+  ];
+  vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request) => {
+    const url = String(input);
+    if (url === '/api/auth/session') return Response.json({ authenticated: true, user });
+    if (url === '/api/account/me') return Response.json(user);
+    if (url === '/api/personal/conversations') return Response.json([]);
+    if (url === '/api/personal/tasks') return Response.json([task]);
+    if (url === `/api/personal/tasks/${task.id}`) return Response.json(task);
+    if (url === '/api/personal/providers') return Response.json([]);
+    if (url === `/api/personal/tasks/${task.id}/runs`) return Response.json(runs);
+    throw new Error(`Unexpected request: ${url}`);
+  }));
+  render(<App />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Private draft' }));
+  expect(await screen.findByText('Completed · groq')).toBeInTheDocument();
+  expect(screen.getByText('Failed · gemini')).toBeInTheDocument();
+  expect(screen.getByText('Recent result')).toBeInTheDocument();
+  expect(screen.getByText('provider-request-failed')).toBeInTheDocument();
+});
+
+it('does not present an unavailable run history as an empty history', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request) => {
+    const url = String(input);
+    if (url === '/api/auth/session') return Response.json({ authenticated: true, user });
+    if (url === '/api/account/me') return Response.json(user);
+    if (url === '/api/personal/conversations') return Response.json([]);
+    if (url === '/api/personal/tasks') return Response.json([task]);
+    if (url === `/api/personal/tasks/${task.id}`) return Response.json(task);
+    if (url === '/api/personal/providers') return Response.json([]);
+    if (url === `/api/personal/tasks/${task.id}/runs`) return new Response('', { status: 503 });
+    throw new Error(`Unexpected request: ${url}`);
+  }));
+  render(<App />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Private draft' }));
+  expect(await screen.findByText('Run history is unavailable.')).toBeInTheDocument();
+  expect(screen.queryByText('Not run yet')).not.toBeInTheDocument();
+});
+
 it('clears an idle workspace when session verification detects revocation on focus', async () => {
   let revoked = false;
   vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request) => {
