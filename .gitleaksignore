@@ -1,0 +1,2 @@
+# Test fixture (IdempotencyKey literal in a unit test), not a secret.
+tests/ControlPlane.Api.Tests/TransactionalMailTests.cs:generic-api-key:160
