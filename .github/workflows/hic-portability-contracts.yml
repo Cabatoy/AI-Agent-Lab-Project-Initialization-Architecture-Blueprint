@@ -2,12 +2,7 @@ name: HIC Portability Contract Checks
 
 on:
   pull_request:
-    branches:
-      - develop
-      - main
-      - p0/portable-development-contracts
-      - p0/durable-task-coordination
-      - p0/shared-coordination-service
+    branches: [develop, main, p0/portable-development-contracts, p0/durable-task-coordination, p0/shared-coordination-service]
     paths:
       - 'AGENTS.md'
       - 'contracts/development/**'
@@ -17,7 +12,7 @@ on:
       - 'tools/portable-dev/**'
       - '.github/workflows/hic-portability-contracts.yml'
   push:
-    branches: [develop, main]
+    branches: [main]
     paths:
       - 'AGENTS.md'
       - 'contracts/development/**'

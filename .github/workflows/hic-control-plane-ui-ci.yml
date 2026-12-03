@@ -36,7 +36,7 @@ on:
       - 'tests/ControlPlane.Api.Tests/**'
       - '.github/workflows/hic-control-plane-ui-ci.yml'
   push:
-    branches: [develop, main]
+    branches: [main]
     paths:
       - 'HumanInControl.sln'
       - 'AI-Agent-Lab.sln'
