@@ -24,6 +24,7 @@
     <EmbeddedResource Include="Migrations\017-registration-invites.sql" LogicalName="RegistrationInviteMigration" />
     <EmbeddedResource Include="Migrations\018-personal-task-runs.sql" LogicalName="PersonalTaskRunMigration" />
     <EmbeddedResource Include="Migrations\019-operator-key-daily-quota.sql" LogicalName="OperatorKeyQuotaMigration" />
+    <EmbeddedResource Include="Migrations\020-mail-delivery-states.sql" LogicalName="MailDeliveryMigration" />
   </ItemGroup>
 
   <ItemGroup>

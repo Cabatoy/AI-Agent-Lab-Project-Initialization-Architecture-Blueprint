@@ -33,16 +33,27 @@ internal static class PasswordRecoveryEndpoints
                 if (token is not null)
                 {
                     var link = $"{linkOrigin}/?reset_token={Uri.EscapeDataString(token)}";
-                    var intent = MailIntent.CreatePasswordReset(user.NormalizedEmail, "en",
-                        Guid.NewGuid().ToString("N"), expiresAt, link, "HIC user");
+                    var intent = MailIntent.CreatePasswordReset(user.NormalizedEmail,
+                        SelectLocale(context.Request.Headers.AcceptLanguage.ToString()),
+                        Guid.NewGuid().ToString("N"), expiresAt, link, "HIC user") with
+                    { RecipientUserId = user.Id };
+                    var delivered = false;
                     try
                     {
-                        await sender.SendAsync(intent, cancellationToken);
+                        var result = await sender.SendAsync(intent, cancellationToken);
+                        delivered = result.Status is TransactionalMailSendStatus.Captured or TransactionalMailSendStatus.Duplicate;
+                        if (!delivered)
+                            app.Logger.LogWarning("Password recovery mail was not captured: {Status}.", result.Status);
                     }
-                    catch (TransactionalMailValidationException)
+                    catch (Exception)
                     {
                         app.Logger.LogError("Password recovery mail was rejected; details withheld.");
-                        await resetStore.CancelAsync(user.Id, token, CancellationToken.None);
+                    }
+                    if (!delivered)
+                    {
+                        // Fail closed even for ambiguous capture: any delivered link then becomes unusable.
+                        try { await resetStore.CancelAsync(user.Id, token, CancellationToken.None); }
+                        catch (Exception) { app.Logger.LogError("Password recovery cancellation failed; details withheld."); }
                     }
                 }
             }
@@ -64,12 +75,51 @@ internal static class PasswordRecoveryEndpoints
                 return Results.StatusCode(StatusCodes.Status400BadRequest);
             if (request.NewPassword is null || request.NewPassword.Length is < 12 or > 1024)
                 return Results.BadRequest();
-            return await resetStore.ResetPasswordByTokenAsync(request.Token, request.NewPassword, cancellationToken)
-                ? Results.NoContent()
-                : Results.BadRequest();
+            var ownerId = await resetStore.ResetPasswordByTokenReturningOwnerAsync(
+                request.Token, request.NewPassword, cancellationToken);
+            if (ownerId is null)
+                return Results.BadRequest();
+            try
+            {
+                var owner = await UserIdentityStore.FindByIdAsync(connectionString, ownerId.Value, CancellationToken.None);
+                if (owner is not null)
+                {
+                    var intent = MailIntent.CreatePasswordChanged(owner.NormalizedEmail,
+                        SelectLocale(context.Request.Headers.AcceptLanguage.ToString()), Guid.NewGuid().ToString("N"),
+                        DateTimeOffset.UtcNow, "HIC user") with { RecipientUserId = owner.Id };
+                    var result = await sender.SendAsync(intent, CancellationToken.None);
+                    if (result.Status is not (TransactionalMailSendStatus.Captured or TransactionalMailSendStatus.Duplicate))
+                        app.Logger.LogWarning("Password changed notification was not captured: {Status}.", result.Status);
+                }
+            }
+            catch (Exception)
+            {
+                // Reset and session revocation already committed. Notification is best effort, not a rollback.
+                app.Logger.LogError("Password changed notification failed; details withheld.");
+            }
+            return Results.NoContent();
         })
             .AllowAnonymous()
             .RequireRateLimiting("hic-password-recovery")
             .WithMetadata(new RequestSizeLimitAttribute(4096));
+    }
+
+    // Proposed default: supported request language, EN fallback; no browser-selected templates or links.
+    internal static string SelectLocale(string? acceptLanguage)
+    {
+        if (string.IsNullOrEmpty(acceptLanguage) || acceptLanguage.Length > 512)
+            return "en";
+        var supported = acceptLanguage.Split(',').Take(16)
+            .Select(value => System.Net.Http.Headers.StringWithQualityHeaderValue.TryParse(value, out var language)
+                ? language : null)
+            .Where(value => value is not null && (value.Quality ?? 1) > 0)
+            .OrderByDescending(value => value!.Quality ?? 1);
+        foreach (var language in supported)
+        {
+            var primary = language!.Value.Split('-')[0];
+            if (primary.Equals("tr", StringComparison.OrdinalIgnoreCase)) return "tr";
+            if (primary.Equals("en", StringComparison.OrdinalIgnoreCase)) return "en";
+        }
+        return "en";
     }
 }

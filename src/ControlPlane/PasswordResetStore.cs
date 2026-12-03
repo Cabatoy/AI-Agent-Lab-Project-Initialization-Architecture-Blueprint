@@ -60,11 +60,16 @@ internal sealed class PasswordResetStore
     // ResetPasswordAsync still locks the credential and atomically consumes the token, so
     // concurrent requests cannot redeem the same token twice.
     internal async Task<bool> ResetPasswordByTokenAsync(string? token, string? newPassword,
+        CancellationToken cancellationToken = default) =>
+        await ResetPasswordByTokenReturningOwnerAsync(token, newPassword, cancellationToken) is not null;
+
+    // The owner is returned only to the winning caller, after the existing atomic reset commits.
+    internal async Task<Guid?> ResetPasswordByTokenReturningOwnerAsync(string? token, string? newPassword,
         CancellationToken cancellationToken = default)
     {
         if (!TryVerifier(token, out var verifier) || string.IsNullOrEmpty(newPassword) ||
             newPassword.Length > 1024)
-            return false;
+            return null;
 
         await using var connection = new NpgsqlConnection(_connectionString);
         var userId = await connection.ExecuteScalarAsync<Guid?>(new CommandDefinition(@"
@@ -73,7 +78,8 @@ internal sealed class PasswordResetStore
               and expires_at_utc > clock_timestamp();",
             new { verifier }, cancellationToken: cancellationToken));
         return userId.HasValue &&
-            await ResetPasswordAsync(userId.Value, token, newPassword, cancellationToken);
+            await ResetPasswordAsync(userId.Value, token, newPassword, cancellationToken)
+                ? userId.Value : null;
     }
 
     internal async Task<bool> ResetPasswordAsync(Guid userId, string? token, string? newPassword,
