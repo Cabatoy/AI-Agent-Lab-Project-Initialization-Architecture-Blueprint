@@ -108,6 +108,8 @@ public sealed record TransactionalMailSendResult(
 
 public interface ITransactionalMailSender
 {
+    bool IsConfigured => true;
+
     Task<TransactionalMailSendResult> SendAsync(
         MailIntent intent,
         CancellationToken cancellationToken = default);
@@ -341,6 +343,8 @@ public sealed class CaptureTransactionalMailSink : ITransactionalMailSender
 
 public sealed class UnconfiguredTransactionalMailSender : ITransactionalMailSender
 {
+    public bool IsConfigured => false;
+
     public Task<TransactionalMailSendResult> SendAsync(
         MailIntent intent,
         CancellationToken cancellationToken = default) =>

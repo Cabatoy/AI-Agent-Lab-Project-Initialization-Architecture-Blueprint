@@ -26,7 +26,7 @@ public class PasswordRecoveryHttpTests
             options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
         });
         builder.Services.AddSingleton<ITransactionalMailSender>(
-            new CaptureTransactionalMailSink("Test", true, "https://hic.example.test"));
+            new WrappedSender(new CaptureTransactionalMailSink("Test", true, "https://hic.example.test")));
         await using var app = builder.Build();
         app.UseRouting();
         app.UseRateLimiter();
@@ -69,7 +69,7 @@ public class PasswordRecoveryHttpTests
             builder.Services.AddAntiforgery(options => options.HeaderName = HicUserSession.CsrfHeaderName);
             builder.Services.AddRateLimiter(options => options.AddPolicy("hic-password-recovery", HicLoginRateLimit.ForRequest));
             var sink = new CaptureTransactionalMailSink("Test", true, "https://hic.example.test");
-            builder.Services.AddSingleton<ITransactionalMailSender>(sink);
+            builder.Services.AddSingleton<ITransactionalMailSender>(new WrappedSender(sink));
             await using var app = builder.Build();
             app.UseRouting();
             app.UseRateLimiter();
@@ -107,4 +107,10 @@ public class PasswordRecoveryHttpTests
     }
 
     private sealed record CsrfResult(string Token);
+
+    private sealed class WrappedSender(ITransactionalMailSender inner) : ITransactionalMailSender
+    {
+        public Task<TransactionalMailSendResult> SendAsync(MailIntent intent, CancellationToken cancellationToken = default) =>
+            inner.SendAsync(intent, cancellationToken);
+    }
 }
