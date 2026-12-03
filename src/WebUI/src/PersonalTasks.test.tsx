@@ -57,6 +57,115 @@ it('clears task content and returns to sign in on an expired personal request', 
   expect(screen.queryByText('Private draft')).not.toBeInTheDocument();
 });
 
+it('shows each run in the personal task history', async () => {
+  const runs = [
+    { id: 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', taskId: task.id, providerId: 'groq', status: 'Completed',
+      output: 'Recent result', errorCode: null, createdAtUtc: task.createdAtUtc, completedAtUtc: task.createdAtUtc },
+    { id: 'cccccccc-cccc-cccc-cccc-cccccccccccc', taskId: task.id, providerId: 'gemini', status: 'Failed',
+      output: null, errorCode: 'provider-request-failed', createdAtUtc: task.createdAtUtc, completedAtUtc: task.createdAtUtc },
+  ];
+  vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request) => {
+    const url = String(input);
+    if (url === '/api/auth/session') return Response.json({ authenticated: true, user });
+    if (url === '/api/account/me') return Response.json(user);
+    if (url === '/api/personal/conversations') return Response.json([]);
+    if (url === '/api/personal/tasks') return Response.json([task]);
+    if (url === `/api/personal/tasks/${task.id}`) return Response.json(task);
+    if (url === '/api/personal/providers') return Response.json([]);
+    if (url === `/api/personal/tasks/${task.id}/runs`) return Response.json(runs);
+    throw new Error(`Unexpected request: ${url}`);
+  }));
+  render(<App />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Private draft' }));
+  expect(await screen.findByText('Completed · groq')).toBeInTheDocument();
+  expect(screen.getByText('Failed · gemini')).toBeInTheDocument();
+  expect(screen.getByText('Recent result')).toBeInTheDocument();
+  expect(screen.getByText('provider-request-failed')).toBeInTheDocument();
+});
+
+it('does not present an unavailable run history as an empty history', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request) => {
+    const url = String(input);
+    if (url === '/api/auth/session') return Response.json({ authenticated: true, user });
+    if (url === '/api/account/me') return Response.json(user);
+    if (url === '/api/personal/conversations') return Response.json([]);
+    if (url === '/api/personal/tasks') return Response.json([task]);
+    if (url === `/api/personal/tasks/${task.id}`) return Response.json(task);
+    if (url === '/api/personal/providers') return Response.json([]);
+    if (url === `/api/personal/tasks/${task.id}/runs`) return new Response('', { status: 503 });
+    throw new Error(`Unexpected request: ${url}`);
+  }));
+  render(<App />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Private draft' }));
+  expect(await screen.findByText('Run history is unavailable.')).toBeInTheDocument();
+  expect(screen.queryByText('Not run yet')).not.toBeInTheDocument();
+});
+
+it('waits for run history before allowing a new run and supports refreshing it', async () => {
+  let resolveHistory!: (response: Response) => void;
+  const history = new Promise<Response>(resolve => { resolveHistory = resolve; });
+  let reads = 0;
+  vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request) => {
+    const url = String(input);
+    if (url === '/api/auth/session') return Response.json({ authenticated: true, user });
+    if (url === '/api/account/me') return Response.json(user);
+    if (url === '/api/personal/conversations') return Response.json([]);
+    if (url === '/api/personal/tasks') return Response.json([task]);
+    if (url === `/api/personal/tasks/${task.id}`) return Response.json(task);
+    if (url === '/api/personal/providers') return Response.json([
+      { id: 'groq', displayName: 'Groq', availability: 'hosted-free', selectable: true, requiresKey: true, defaultModel: null, endpointHost: null, limitNote: 'Free tier.' },
+    ]);
+    if (url === `/api/personal/tasks/${task.id}/runs`) {
+      reads++;
+      return reads === 1 ? history : Response.json([]);
+    }
+    throw new Error(`Unexpected request: ${url}`);
+  }));
+  render(<App />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Private draft' }));
+  fireEvent.change(await screen.findByLabelText('Provider'), { target: { value: 'groq' } });
+  expect(screen.getByRole('button', { name: 'Run with selected provider' })).toBeDisabled();
+  resolveHistory(Response.json([]));
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Run with selected provider' })).toBeEnabled());
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh run history' }));
+  await waitFor(() => expect(reads).toBe(2));
+});
+
+it('does not display a delayed run under a different task', async () => {
+  const other = { ...task, id: 'dddddddd-dddd-dddd-dddd-dddddddddddd', title: 'Other draft' };
+  let resolveRun!: (response: Response) => void;
+  const pendingRun = new Promise<Response>(resolve => { resolveRun = resolve; });
+  vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request, options?: RequestInit) => {
+    const url = String(input);
+    if (url === '/api/auth/session') return Response.json({ authenticated: true, user });
+    if (url === '/api/account/me') return Response.json(user);
+    if (url === '/api/personal/conversations') return Response.json([]);
+    if (url === '/api/auth/csrf') return Response.json({ requestToken: 'csrf-token' });
+    if (url === '/api/personal/tasks') return Response.json([task, other]);
+    if (url === `/api/personal/tasks/${task.id}`) return Response.json(task);
+    if (url === `/api/personal/tasks/${other.id}`) return Response.json(other);
+    if (url === '/api/personal/providers') return Response.json([
+      { id: 'groq', displayName: 'Groq', availability: 'hosted-free', selectable: true, requiresKey: true, defaultModel: null, endpointHost: null, limitNote: 'Free tier.' },
+    ]);
+    if (url === `/api/personal/tasks/${task.id}/runs` && options?.method === 'POST') return pendingRun;
+    if (url.endsWith('/runs')) return Response.json([]);
+    throw new Error(`Unexpected request: ${url}`);
+  }));
+  render(<App />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Private draft' }));
+  fireEvent.change(await screen.findByLabelText('Provider'), { target: { value: 'groq' } });
+  await screen.findByText('Not run yet');
+  fireEvent.click(screen.getByRole('button', { name: 'Run with selected provider' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Other draft' }));
+  await screen.findByRole('heading', { name: 'Other draft' });
+  resolveRun(Response.json({
+    id: 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', taskId: task.id, providerId: 'groq', status: 'Completed',
+    output: 'First task output', errorCode: null, createdAtUtc: task.createdAtUtc, completedAtUtc: task.createdAtUtc,
+  }, { status: 201 }));
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Running…' })).not.toBeInTheDocument());
+  expect(screen.queryByText('First task output')).not.toBeInTheDocument();
+});
+
 it('clears an idle workspace when session verification detects revocation on focus', async () => {
   let revoked = false;
   vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request) => {
