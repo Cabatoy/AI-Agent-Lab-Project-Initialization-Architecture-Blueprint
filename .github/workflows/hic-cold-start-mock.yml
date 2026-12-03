@@ -3,6 +3,7 @@ name: HIC Cold-Start Handover Mock
 on:
   pull_request:
     branches:
+      - develop
       - main
       - docs/platform-neutral-bootstrap
       - codex/243-portable-handover-policy

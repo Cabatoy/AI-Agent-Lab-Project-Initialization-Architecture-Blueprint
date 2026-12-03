@@ -2,7 +2,7 @@ name: HIC Native Approval Revocation and Revision Race CI
 
 on:
   pull_request:
-    branches: [develop]
+    branches: [develop, main]
     paths:
       - '.github/workflows/hic-ledger-races-ci.yml'
       - 'tests/security-contracts/native-ledger-races*'

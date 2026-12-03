@@ -2,7 +2,7 @@ name: HIC Native Run Claim Concurrency CI
 
 on:
   pull_request:
-    branches: [develop]
+    branches: [develop, main]
     paths:
       - '.github/workflows/hic-ledger-concurrency-ci.yml'
       - 'tests/security-contracts/**'
