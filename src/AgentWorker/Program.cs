@@ -68,7 +68,7 @@ internal sealed class Worker : BackgroundService
 
         _logger.LogInformation("Worker started. Queue={QueueKey}, ModelProvider={ModelProvider}", _queueKey, _modelOptions.Provider);
         if (string.IsNullOrWhiteSpace(_workerServiceToken))
-            _logger.LogError("CONFIGURATION ERROR: HIC_WORKER_SERVICE_TOKEN is not set. The Control Plane will refuse every task status write (401/503); tasks will not be updated until it is configured and the Worker is restarted.");
+            _logger.LogError("CONFIGURATION ERROR: HIC_WORKER_SERVICE_TOKEN is not set. The Control Plane will refuse every execution claim and task status write (401/503); tasks will not be updated until it is configured and the Worker is restarted.");
 
         while (!stoppingToken.IsCancellationRequested)
         {
@@ -225,8 +225,13 @@ internal sealed class Worker : BackgroundService
         {
             using var content = new StringContent(JsonSerializer.Serialize(new { executionId, workerId = _workerId }),
                 Encoding.UTF8, "application/json");
-            using var response = await http.PostAsync($"{_controlPlaneUrl}/tasks/{taskId}/executions/claim",
-                content, cancellationToken);
+            using var request = new HttpRequestMessage(HttpMethod.Post, $"{_controlPlaneUrl}/tasks/{taskId}/executions/claim")
+            {
+                Content = content
+            };
+            if (!string.IsNullOrWhiteSpace(_workerServiceToken))
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _workerServiceToken);
+            using var response = await http.SendAsync(request, cancellationToken);
             if (response.StatusCode != HttpStatusCode.OK)
             {
                 var outcome = response.StatusCode == HttpStatusCode.Conflict

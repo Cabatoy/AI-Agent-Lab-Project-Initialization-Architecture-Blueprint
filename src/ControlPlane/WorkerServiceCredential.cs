@@ -3,10 +3,10 @@ using System.Text;
 using System.Text.RegularExpressions;
 
 /// <summary>
-/// Restricted, non-expiring, status-only credential for the Agent Worker.
+/// Restricted, non-expiring credential for the Agent Worker's status writes and execution claims.
 /// The secret comes only from the environment (HIC_WORKER_SERVICE_TOKEN); only its SHA-256 digest is
-/// kept in memory. It is accepted by POST /tasks/{id}/status and by nothing else: operator approval,
-/// operator sessions and every other endpoint ignore it.
+/// kept in memory. It is accepted by POST /tasks/{id}/status and POST /tasks/{id}/executions/claim:
+/// operator approval, operator sessions and every other endpoint ignore it.
 /// </summary>
 internal sealed class WorkerServiceCredential
 {

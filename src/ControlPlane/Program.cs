@@ -142,7 +142,7 @@ var workerServiceCredential = WorkerServiceCredential.Create(
 var app = builder.Build();
 if (workerServiceCredential is null)
     app.Logger.LogError(
-        "{Variable} is unset or invalid; POST /tasks/{{id}}/status is fail-closed (503) until it is configured.",
+        "{Variable} is unset or invalid; task status writes and execution claims are fail-closed (503) until it is configured.",
         WorkerServiceCredential.EnvironmentVariable);
 app.UseWhen(context => context.Request.Path.StartsWithSegments("/auth") ||
     context.Request.Path.StartsWithSegments("/account") ||
@@ -489,8 +489,13 @@ app.MapPost("/tasks/{id:guid}/status", async (Guid id, UpdateTaskStatusRequest r
     .Produces(StatusCodes.Status401Unauthorized)
     .Produces(StatusCodes.Status503ServiceUnavailable);
 
-app.MapPost("/tasks/{id:guid}/executions/claim", async (Guid id, ClaimExecutionRequest request, CancellationToken cancellationToken) =>
+app.MapPost("/tasks/{id:guid}/executions/claim", async (Guid id, ClaimExecutionRequest request, HttpContext httpContext, CancellationToken cancellationToken) =>
 {
+    if (workerServiceCredential is null)
+        return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+    if (!workerServiceCredential.Authenticate(httpContext.Request.Headers.Authorization))
+        return Results.StatusCode(StatusCodes.Status401Unauthorized);
+
     var claim = await ExecutionOwnershipStore.ClaimAsync(postgresConnectionString, id, request, cancellationToken);
     if (claim.Outcome != TransitionOutcome.Accepted)
         return TransitionError(new TransitionResult(claim.Outcome, claim.Error));
@@ -503,10 +508,13 @@ app.MapPost("/tasks/{id:guid}/executions/claim", async (Guid id, ClaimExecutionR
 })
     .WithName("ClaimTaskExecution")
     .WithSummary("Atomically claim task execution; replay never grants fresh execution permission.")
+    .WithDescription("Requires the restricted Worker service credential (HIC_WORKER_SERVICE_TOKEN); operator sessions are not accepted.")
     .Produces(StatusCodes.Status200OK)
     .Produces(StatusCodes.Status400BadRequest)
     .Produces(StatusCodes.Status404NotFound)
-    .Produces(StatusCodes.Status409Conflict);
+    .Produces(StatusCodes.Status409Conflict)
+    .Produces(StatusCodes.Status401Unauthorized)
+    .Produces(StatusCodes.Status503ServiceUnavailable);
 
 static IResult TransitionError(TransitionResult transition) => transition.Outcome switch
 {

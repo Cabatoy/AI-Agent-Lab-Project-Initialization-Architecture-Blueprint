@@ -25,7 +25,7 @@ public sealed class OperatorApprovalHttpFactAttribute : FactAttribute
 public class OperatorApprovalHttpTests
 {
     [OperatorApprovalHttpFact]
-    public async Task ApprovalRequiresOperator_StatusRequiresOnlyWorkerServiceCredential()
+    public async Task ApprovalRequiresOperator_StatusAndClaimRequireOnlyWorkerServiceCredential()
     {
         await TaskTransitionPostgresTests.WithDatabase(async (cs, db, id) =>
         {
@@ -53,9 +53,11 @@ public class OperatorApprovalHttpTests
                 {
                     using var status503 = await noWorker.Client.PostAsJsonAsync($"/tasks/{id}/status", new { status = "Blocked" });
                     Assert.Equal(HttpStatusCode.ServiceUnavailable, status503.StatusCode);
+                    await AssertClaimStatus(noWorker.Client, id, HttpStatusCode.ServiceUnavailable);
                     noWorker.Client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", workerToken);
                     using var status503Auth = await noWorker.Client.PostAsJsonAsync($"/tasks/{id}/status", new { status = "Blocked" });
                     Assert.Equal(HttpStatusCode.ServiceUnavailable, status503Auth.StatusCode);
+                    await AssertClaimStatus(noWorker.Client, id, HttpStatusCode.ServiceUnavailable);
                     Assert.Equal("Draft", await db.QuerySingleAsync<string>("select status from tasks where id=@id", new { id }));
                 }
 
@@ -64,6 +66,7 @@ public class OperatorApprovalHttpTests
                 // No credential at all: approve and status are 401; removed endpoints are 404 regardless.
                 using var statusAnonymous = await api.Client.PostAsJsonAsync($"/tasks/{id}/status", new { status = "Blocked" });
                 Assert.Equal(HttpStatusCode.Unauthorized, statusAnonymous.StatusCode);
+                await AssertClaimStatus(api.Client, id, HttpStatusCode.Unauthorized);
                 using var approveAnonymous = await api.Client.PostAsync($"/tasks/{id}/approve", null);
                 Assert.Equal(HttpStatusCode.Unauthorized, approveAnonymous.StatusCode);
                 await AssertRemovedEndpoints(api.Client, id);
@@ -76,6 +79,7 @@ public class OperatorApprovalHttpTests
                     Assert.Equal(HttpStatusCode.Unauthorized, approveWrong.StatusCode);
                     using var statusWrong = await api.Client.PostAsJsonAsync($"/tasks/{id}/status", new { status = "Blocked" });
                     Assert.Equal(HttpStatusCode.Unauthorized, statusWrong.StatusCode);
+                    await AssertClaimStatus(api.Client, id, HttpStatusCode.Unauthorized);
                 }
                 Assert.Equal("Draft", await db.QuerySingleAsync<string>("select status from tasks where id=@id", new { id }));
                 Assert.Equal(0, await db.QuerySingleAsync<int>("select count(*)::int from task_status_transitions"));
@@ -111,6 +115,7 @@ public class OperatorApprovalHttpTests
                 api.Client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", session.AccessToken);
                 using var statusWithSession = await api.Client.PostAsJsonAsync($"/tasks/{id}/status", new { status = "Blocked" });
                 Assert.Equal(HttpStatusCode.Unauthorized, statusWithSession.StatusCode);
+                await AssertClaimStatus(api.Client, id, HttpStatusCode.Unauthorized);
 
                 using var notFound = await api.Client.PostAsync($"/tasks/{Guid.NewGuid()}/approve", null);
                 Assert.Equal(HttpStatusCode.NotFound, notFound.StatusCode);
@@ -140,6 +145,19 @@ public class OperatorApprovalHttpTests
                 using var retry = await api.Client.PostAsync($"/tasks/{id}/retry", null);
                 Assert.Equal(HttpStatusCode.NotFound, retry.StatusCode);
                 Assert.Equal("Failed", await db.QuerySingleAsync<string>("select status from tasks where id=@id", new { id }));
+
+                // Only the Worker credential can claim; replay does not grant fresh execution permission.
+                await db.ExecuteAsync("update tasks set status='Approved' where id=@id", new { id });
+                var claimRequest = new { executionId = Guid.NewGuid(), workerId = Guid.NewGuid() };
+                using var claim = await api.Client.PostAsJsonAsync($"/tasks/{id}/executions/claim", claimRequest);
+                Assert.Equal(HttpStatusCode.OK, claim.StatusCode);
+                var acknowledgement = await claim.Content.ReadFromJsonAsync<JsonElement>();
+                Assert.True(acknowledgement.GetProperty("newlyClaimed").GetBoolean());
+                Assert.Equal(claimRequest.executionId, acknowledgement.GetProperty("executionId").GetGuid());
+                Assert.Equal("Executing", await db.QuerySingleAsync<string>("select status from tasks where id=@id", new { id }));
+                using var replay = await api.Client.PostAsJsonAsync($"/tasks/{id}/executions/claim", claimRequest);
+                Assert.Equal(HttpStatusCode.OK, replay.StatusCode);
+                Assert.False((await replay.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("newlyClaimed").GetBoolean());
             }
             finally
             {
@@ -226,6 +244,14 @@ public class OperatorApprovalHttpTests
         Assert.Equal(expected, approve.StatusCode);
         using var status = await client.PostAsJsonAsync($"/tasks/{id}/status", new { status = "Blocked" });
         Assert.Equal(expected, status.StatusCode);
+        await AssertClaimStatus(client, id, expected);
+    }
+
+    private static async Task AssertClaimStatus(HttpClient client, Guid id, HttpStatusCode expected)
+    {
+        using var claim = await client.PostAsJsonAsync($"/tasks/{id}/executions/claim",
+            new { executionId = Guid.NewGuid(), workerId = Guid.NewGuid() });
+        Assert.Equal(expected, claim.StatusCode);
     }
 
     private static async Task AssertRemovedEndpoints(HttpClient client, Guid id)

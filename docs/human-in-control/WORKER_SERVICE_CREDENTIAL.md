@@ -1,8 +1,10 @@
-# Worker service credential (status-only) — ADR and runbook
+# Worker service credential (status ve claim) — ADR ve runbook
 
 **Status:** Implemented in PR #270 (fixes #268). Owner decisions of 2 December 2026: the Worker uses its own
 non-expiring, status-only service identity (separate from operator sessions), and `POST /tasks/{id}/retry` and all
 `/plans*` endpoints are removed.
+
+#278 kapsamında aynı credential artık execution claim için de zorunludur; operator yetkisi verilmez.
 
 ## Decision
 
@@ -10,6 +12,7 @@ non-expiring, status-only service identity (separate from operator sessions), an
 |---|---|
 | `POST /tasks/{id}/approve` | Operator session only (`/local-runner/session` exchange of `HIC_LOCAL_OPERATOR_TOKEN`) |
 | `POST /tasks/{id}/status` | **Worker service credential only** (`HIC_WORKER_SERVICE_TOKEN`); operator sessions are rejected |
+| `POST /tasks/{id}/executions/claim` | **Yalnız Worker service credential** (`HIC_WORKER_SERVICE_TOKEN`); operator session kabul edilmez |
 | `POST /tasks/{id}/retry`, `GET /plans`, `POST /plans/generate`, `POST /plans/{id}/approve` | Removed — `404` |
 
 The Worker service credential authorizes nothing else. It is not an operator session, cannot approve tasks, cannot
@@ -18,9 +21,10 @@ place (no destructive schema change); only the HTTP surface and its dead code we
 
 ## Why not an operator session for the Worker
 
-Operator sessions are in-memory and last 15 minutes. After expiry or a Control Plane restart the Worker received
-`401` (a permanent failure) and tasks stalled. A long-lived operator session would instead hand the Worker approval
-authority. A separate, status-only, non-expiring credential survives restarts without widening the Worker's authority.
+Operator session bellekte tutulur ve 15 dakika geçerlidir. Süre dolunca veya Control Plane yeniden
+başlatılınca Worker `401` alıyor, görevler ilerlemiyordu. Uzun ömürlü operator session Worker'a onay
+yetkisi de verirdi. Ayrı, süresiz credential yeniden başlatmalardan etkilenmez; yalnızca status yazımı
+ve execution claim yetkisi verir.
 
 ## Configuration
 
@@ -28,12 +32,14 @@ authority. A separate, status-only, non-expiring credential survives restarts wi
   Plane and the Worker through the environment (local `.env` is git-ignored). Never commit a real value, never write
   it to logs, issues or PRs.
 * Control Plane: only a SHA-256 digest is held in memory; comparison is constant-time
-  (`CryptographicOperations.FixedTimeEquals`). Unset or malformed ⇒ fail-closed: `POST /tasks/{id}/status` returns
-  `503` and startup logs an error naming the variable (never the value).
-* Worker: sends the value as `Authorization: Bearer …` on status writes only (never on other requests). If it is not
-  set, startup logs `CONFIGURATION ERROR: HIC_WORKER_SERVICE_TOKEN is not set…`; every refused status write
-  (`503` Control Plane unconfigured / `401` Worker value missing or mismatched) is logged as a configuration error
-  instead of the task silently stalling.
+  (`CryptographicOperations.FixedTimeEquals`). Değer eksik veya hatalıysa hem `POST /tasks/{id}/status` hem
+  `POST /tasks/{id}/executions/claim` fail-closed olarak `503` döndürür; başlangıç logu yalnızca değişken adını içerir.
+  Yapılandırma geçerliyken eksik veya yanlış servis token’ı iki endpoint'te de `401` döndürür; store çağrılmaz.
+* Worker: değeri yalnızca status ve claim isteklerinde `Authorization` başlığına `Bearer` şemasıyla ekler;
+  başka isteklere veya HttpClient varsayılan başlıklarına eklemez. Değer eksikse başlangıçta değişken
+  adını içeren bir yapılandırma hatası loglanır. Reddedilen status yazımları (`503`: Control Plane
+  yapılandırılmamış; `401`: Worker token'ı eksik veya yanlış) yapılandırma hatası olarak loglanır.
+  Claim reddedilirse HTTP kodu loglanır; model çalıştırılmaz ve claim otomatik yeniden denenmez.
 * `docker-compose.yml` passes the variable to `control-plane` and `agent-worker` (empty default ⇒ fail-closed);
   `deploy/hic-managed/compose.yaml` passes it to the Control Plane only (the managed stack has no Worker);
   `deploy/hic-runtime-test/compose.json` contains only dedicated environment references. The harness generates
@@ -46,9 +52,12 @@ authority. A separate, status-only, non-expiring credential survives restarts wi
 
 ## Rotation
 
-Generate a new value, set it on both services, restart both. There is one active value; there is no expiry, so rotate
-after any suspected exposure. An in-flight status write during rotation fails with `401`/`503` and is logged.
+Yeni bir değer üretin, iki serviste de ayarlayın ve ikisini yeniden başlatın. Tek aktif değer vardır;
+süre dolmadığı için şüpheli ifşa durumunda değiştirin. Rotasyon sırasında status veya claim isteği `401`/`503` ile reddedilebilir;
+claim reddedilirse model çalıştırılmaz ve claim otomatik yeniden denenmez.
 
-## Known limits
+## Çözülen R2 notu
 
-`POST /tasks/{id}/executions/claim` is still unauthenticated worker-facing surface (R2); it is outside this change.
+#278 kapsamında `POST /tasks/{id}/executions/claim` artık status ile aynı `WorkerServiceCredential`
+denetimini kullanır; kimlik doğrulamasız claim açığı kapatılmıştır. Bu denetim mevcut ownership,
+generation ve `newlyClaimed` kapılarının yerine geçmez.

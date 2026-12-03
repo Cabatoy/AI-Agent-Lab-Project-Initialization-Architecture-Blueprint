@@ -10,13 +10,14 @@ public class WorkerServiceCredentialTests
     private static string NewToken() => Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
 
     [Fact]
-    public async Task StatusUsesWorkerServiceToken_WithoutLeakingItToOtherRequests()
+    public async Task StatusAndClaimUseWorkerServiceToken_WithoutLeakingItToOtherRequests()
     {
         var id = Guid.NewGuid();
         var token = NewToken();
         using var http = Client((request, _) =>
         {
-            if (request.RequestUri!.AbsolutePath.EndsWith("/status"))
+            if (request.RequestUri!.AbsolutePath.EndsWith("/status") ||
+                request.RequestUri.AbsolutePath.EndsWith("/executions/claim"))
             {
                 Assert.Equal("Bearer", request.Headers.Authorization?.Scheme);
                 Assert.Equal(token, request.Headers.Authorization?.Parameter);
@@ -29,10 +30,31 @@ public class WorkerServiceCredentialTests
         var worker = new Worker(logger, null, null, null, "http://control-plane.test", token);
         Assert.Equal(StatusUpdateOutcome.Accepted,
             await worker.UpdateStatusAsync(http, id, "Blocked", 1, null, null, CancellationToken.None));
+        await worker.ClaimExecutionAsync(http, id, Guid.NewGuid(), CancellationToken.None);
         Assert.Null(http.DefaultRequestHeaders.Authorization);
         await http.GetAsync("http://control-plane.test/personal/jobs");
         Assert.DoesNotContain(logger.Messages, m => m.Contains(token, StringComparison.Ordinal));
         Assert.DoesNotContain(logger.Messages, m => m.Contains("CONFIGURATION ERROR", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized, false)]
+    [InlineData(HttpStatusCode.ServiceUnavailable, true)]
+    public async Task ClaimCredentialFailure_DeniesExecutionWithoutRetry(
+        HttpStatusCode status, bool transient)
+    {
+        var calls = 0;
+        using var http = Client((request, _) =>
+        {
+            calls++;
+            Assert.Null(request.Headers.Authorization);
+            return Task.FromResult(new HttpResponseMessage(status));
+        });
+        var worker = new Worker(new CapturingLogger(), null, null, null, "http://control-plane.test", "");
+        var claim = await worker.ClaimExecutionAsync(http, Guid.NewGuid(), Guid.NewGuid(), CancellationToken.None);
+        Assert.Equal(transient ? StatusUpdateOutcome.TransientOrUnknown : StatusUpdateOutcome.PermanentFailure, claim.Outcome);
+        Assert.Null(claim.Identity);
+        Assert.Equal(1, calls);
     }
 
     [Fact]
