@@ -34,6 +34,7 @@ services:
       # Restricted Worker status credential (base64 of 32 random bytes), supplied from the environment only.
       # Empty keeps POST /tasks/{id}/status fail-closed (503).
       HIC_WORKER_SERVICE_TOKEN: ${HIC_WORKER_SERVICE_TOKEN:-}
+      HIC_WORKER_SERVICE_TOKEN_PREVIOUS: ${HIC_WORKER_SERVICE_TOKEN_PREVIOUS:-}
       ConnectionStrings__Postgres: Host=postgres;Port=5432;Database=agentlab;Username=agentlab;Password=agentlab
       ConnectionStrings__Redis: redis:6379
     ports:

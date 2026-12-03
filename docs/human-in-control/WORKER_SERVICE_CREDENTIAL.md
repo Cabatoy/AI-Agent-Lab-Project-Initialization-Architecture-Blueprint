@@ -31,9 +31,12 @@ ve execution claim yetkisi verir.
 * `HIC_WORKER_SERVICE_TOKEN` — base64 of 32 random bytes (`openssl rand -base64 32`), set identically on the Control
   Plane and the Worker through the environment (local `.env` is git-ignored). Never commit a real value, never write
   it to logs, issues or PRs.
-* Control Plane: only a SHA-256 digest is held in memory; comparison is constant-time
+* `HIC_WORKER_SERVICE_TOKEN_PREVIOUS` — yalnız Control Plane'de kullanılan, aynı biçimdeki isteğe bağlı önceki
+  token. Ayarlanmamış veya boş olması önceki token'ın kabul edilmediği anlamına gelir; Worker'a verilmez.
+* Control Plane: yalnız güncel ve varsa önceki token'ın SHA-256 özetleri bellekte tutulur; karşılaştırma sabit zamanlıdır
   (`CryptographicOperations.FixedTimeEquals`). Değer eksik veya hatalıysa hem `POST /tasks/{id}/status` hem
   `POST /tasks/{id}/executions/claim` fail-closed olarak `503` döndürür; başlangıç logu yalnızca değişken adını içerir.
+  Güncel token zorunludur; önceki token tek başına yeterli değildir. Boş olmayan önceki değer hatalıysa da `503` döner.
   Yapılandırma geçerliyken eksik veya yanlış servis token’ı iki endpoint'te de `401` döndürür; store çağrılmaz.
 * Worker: değeri yalnızca status ve claim isteklerinde `Authorization` başlığına `Bearer` şemasıyla ekler;
   başka isteklere veya HttpClient varsayılan başlıklarına eklemez. Değer eksikse başlangıçta değişken
@@ -42,6 +45,7 @@ ve execution claim yetkisi verir.
   Claim reddedilirse HTTP kodu loglanır; model çalıştırılmaz ve claim otomatik yeniden denenmez.
 * `docker-compose.yml` passes the variable to `control-plane` and `agent-worker` (empty default ⇒ fail-closed);
   `deploy/hic-managed/compose.yaml` passes it to the Control Plane only (the managed stack has no Worker);
+  her iki Compose dosyası da `HIC_WORKER_SERVICE_TOKEN_PREVIOUS` değerini yalnız Control Plane'e aktarır;
   `deploy/hic-runtime-test/compose.json` contains only dedicated environment references. The harness generates
   independent 32-byte random Base64 Worker/operator tokens on each invocation and passes them temporarily through
   the Compose process environment, restoring previous values afterwards. Separate staged invocations reuse the
@@ -52,9 +56,26 @@ ve execution claim yetkisi verir.
 
 ## Rotation
 
-Yeni bir değer üretin, iki serviste de ayarlayın ve ikisini yeniden başlatın. Tek aktif değer vardır;
-süre dolmadığı için şüpheli ifşa durumunda değiştirin. Rotasyon sırasında status veya claim isteği `401`/`503` ile reddedilebilir;
-claim reddedilirse model çalıştırılmaz ve claim otomatik yeniden denenmez.
+1. Yeni, bağımsız 32 rastgele byte'ın Base64 değerini güvenli ortamda üretin. Güncel/önceki değerleri
+   repoya, komut çıktısına, loga, issue'ya veya PR'a yazmayın.
+2. Worker'ları henüz değiştirmeden Control Plane'de `HIC_WORKER_SERVICE_TOKEN` değişkenine yeni değeri,
+   `HIC_WORKER_SERVICE_TOKEN_PREVIOUS` değişkenine eski değeri verin. Onaylı lifecycle süreciyle
+   Control Plane'i yeniden başlatın/yeniden oluşturun; birden fazla örnek varsa tümünün iki değeri
+   kabul ettiğini doğrulamadan Worker'ları değiştirmeyin.
+3. Worker'lardaki `HIC_WORKER_SERVICE_TOKEN` değerini yenisiyle değiştirip onaylı süreçle Worker'ları
+   yeniden başlatın/yeniden oluşturun. Örtüşme boyunca her iki token da status ve claim için geçerlidir;
+   endpoint yetkileri, ownership ve `newlyClaimed` kapıları değişmez.
+4. Tüm Worker'ların yeni değere geçtiğini ve eski token'la yola çıkmış isteklerin tamamlandığını
+   doğrulayın. Ardından Control Plane'den `HIC_WORKER_SERVICE_TOKEN_PREVIOUS` değişkenini kaldırın
+   veya boşaltın ve tüm Control Plane örneklerini yeniden başlatın/yeniden oluşturun.
+   Yeni token kabul edilmeye devam eder; eski token iki endpoint'te de `401` alır.
+
+Yapılandırma başlangıçta okunur; çalışan sürecin ortamını değiştirmek digest'leri yenilemez.
+Önceki token otomatik sona ermez: örtüşmeyi yalnız gerekli süre açık tutun. Eski token'ın ifşa
+olduğundan şüpheleniliyorsa örtüşme onu da yetkili tutar; eski değeri hemen emekliye ayırın ve
+geçişteki isteklerin reddedilebileceğini kabul edin. Örtüşme yalnız credential uyuşmazlığını önler;
+yeniden başlatma/ağ kesintilerini ortadan kaldırmaz. Reddedilen claim model çalıştırmaz ve otomatik
+yeniden denenmez. Bu prosedür üretim dağıtımı veya lifecycle işlemi için yeni bir izin vermez.
 
 ## Çözülen R2 notu
 
