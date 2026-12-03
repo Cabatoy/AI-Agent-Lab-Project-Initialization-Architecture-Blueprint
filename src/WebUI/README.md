@@ -98,12 +98,83 @@ CSRF cookie/header çifti olmadan proxy'den geçirilmez. Login kimlik bilgileri
 yalnız normalize edilmiş e-posta/kullanıcı adı ve parola alanlarıdır; istek
 4 KiB ile sınırlıdır. Yanlış parola ve bilinmeyen hesap aynı genel 401
 yanıtını alır; login denemeleri IP başına 15 dakikada beş istekle sınırlıdır.
-User session ASP.NET Core korumalı, HttpOnly, SameSite=Strict cookie kullanır;
-oturum 15 dakika sabit ömürlüdür, DB'de kullanıcı UUID'sine bağlanır ve logout
-ile revoke edilir. Login throttling mevcut uygulama process'inde tutulur; çoklu
+User session ASP.NET Core korumalı, HttpOnly, SameSite=Lax kalıcı cookie kullanır;
+`Expires` ve sunucu oturumu 15 dakika sabit ömürlüdür; sliding renewal yoktur.
+Cookie tarayıcı yeniden açıldığında yalnız kalan ömrü boyunca kullanılabilir.
+Oturum DB'de kullanıcı UUID'sine bağlanır; her istekte aktif DB kaydı yeniden
+doğrulanır ve DB erişim hatasında kapalı kalır. Logout DB kaydını revoke eder:
+process yeniden başlatılsa bile eski cookie ile `/account/me` ve kişisel
+endpoint'ler 401 döner. Eksik, bozuk, süresi dolmuş veya DB'de bulunmayan/revoke
+edilmiş oturumlar da aynı şekilde reddedilir. Proxy/UI uyumluluğu için
+`/auth/session` anonim veya geçersiz oturumda bilinçli olarak HTTP 200 ve
+`authenticated:false` döner; bu yanıt yetki vermez.
+Antiforgery cookie SameSite=Strict kalır; login/logout için origin ve CSRF
+cookie/header doğrulaması gevşetilmemiştir.
+Login throttling mevcut uygulama process'inde tutulur; çoklu
 instance dağıtımında bu koruma global değildir ve ayrıca dağıtık/edge rate limit
 gerekir. HTTPS dışı Secure cookie yalnız Development ortamında
 loopback geliştirme akışı için devre dışıdır; diğer ortamlarda Secure zorunludur.
+
+### Oturum kalıcılığı: yönetici özeti
+
+Kapsam yalnız aynı OS kullanıcısı ve aynı disk keyring'iyle **Control Plane
+process restart** ve **tarayıcıyı kapatıp yeniden açma**dır; container recreation,
+volume oluşturma, paylaşılan keyring veya çoklu replica kurulumu bu değişiklikte
+yoktur. Cookie'nin ve DB kaydının son kullanma süresi restart ile uzamaz.
+Keyring kaybolur veya değiştirilirse mevcut cookie'ler geçersiz olur ve yeniden
+giriş gerekir. Önceki örtük Data Protection konumu/uygulama kimliğinden bu açık
+konum/sabit kimliğe geçişte de bir defalık yeniden giriş beklenmelidir; eski
+anahtarlar kopyalanmaz veya dışa aktarılmaz.
+
+### Oturum kalıcılığı: teknik ek ve tekrar kontrolü
+
+Control Plane Data Protection anahtarlarını açıkça diske yazar. Varsayılan,
+çalıştıran OS kullanıcısının `Environment.SpecialFolder.LocalApplicationData`
+dizini altında `HIC/ControlPlane/DataProtection-Keys` konumudur (örneğin Linux'ta
+`~/.local/share/HIC/ControlPlane/DataProtection-Keys`).
+Sabit, yalnız bu uygulamaya ait discriminator
+`HIC.ControlPlane.Authentication.v1` değeridir. Gerekiyorsa
+`HIC_AUTH_KEYRING_DIRECTORY` tam/absolute dizin yoluyla konumu değiştirir;
+relative/boş değer başlangıçta reddedilir. Operatör bu dizini checkout, kaynak
+kontrolü ve diğer uygulamaların keyring'leri dışında tutmalıdır; başka servisle
+paylaşım yapılandırılmaz. Yol ve OS kullanıcı kimliği process restart boyunca
+aynı kalmalıdır. Container'ın yazılabilir katmanının silinmesi halinde kalıcılık
+garantisi yoktur; burada volume/provisioning eklenmemiştir.
+
+Unix'te keyring dizini uygulama tarafından `0700` yapılır; Windows'ta OS kullanıcı
+profilinin ACL'leri geçerlidir ve operatör erişimi ayrıca denetlemelidir.
+Açık disk repository kullanıldığından uygulama anahtarları varsayılan olarak
+diskte şifrelenmez; bulut KMS/şifreleme sağlayıcısı seçilmemiştir. OS yöneticisi,
+aynı OS kullanıcısı veya disk/yedek erişimi olan kişiler anahtarları okuyabilir;
+OS erişim ve yedekleme politikaları ayrıca korunmalıdır. Anahtarları repoya,
+yanıta veya loga koymayın. Data Protection log kategorileri, Debug/Trace
+yapılandırılsa bile key XML sızıntısını önlemek için uygulamada kapatılmıştır.
+
+Tekrar edilebilir tarayıcı kontrolü (gerçek hesap/sır yerine onaylı test
+ortamında 3–5 ayrı sentetik hesap):
+
+1. Her hesap için ayrı normal tarayıcı profili kullanın (private/incognito değil).
+   Giriş yapıp `/account/me` kimliğini ve yalnız o hesabın kişisel verilerini
+   doğrulayın. DevTools'ta session cookie'nin HttpOnly, SameSite=Lax, sonlu
+   yaklaşık 15 dakikalık Expires ve HTTPS'te Secure olduğunu kontrol edin;
+   cookie değerini kopyalamayın/loglamayın.
+2. Tüm tarayıcı process'lerini kapatıp aynı profilleri 15 dakika dolmadan yeniden
+   açın. OS kullanıcısını/keyring'i değiştirmeden yalnız Control Plane process'ini
+   de yeniden başlatın (container recreate değil). Hesapların kendi kimliği ve
+   kişisel verileri korunmalı; hesaplar birbirine karışmamalıdır.
+3. Bir hesapta logout yapın, process'i yeniden başlatın ve aynı profili yeniden
+   açın: giriş istenmeli; diğer hesapların süresi dolmamış oturumları çalışmalıdır.
+4. 15 dakikalık sabit ömür dolunca ayrıcalıklı isteklerin 401, `/auth/session`
+   kontrolünün 200/`authenticated:false` verdiğini ve UI'ın kişisel verileri
+   temizlediğini doğrulayın. Eksik CSRF veya yanlış origin ile logout reddedilmelidir.
+
+CI'daki `UserSessionRestartTests` gerçek Control Plane child-process'lerini
+durdurup başlatır; kalıcı cookie header'ını, iki hesap izolasyonunu, logout ve
+geçersiz DB kayıtlarını, keyring kaybını ve CSRF reddini doğrular.
+`HIC_R1_TEST_POSTGRES` yalnız fixture'ın işaretli disposable test DB/rolünü,
+`HIC_R1_TEST_REDIS=127.0.0.1:26379` yalnız disposable Redis'i göstermelidir.
+Bu HTTP testleri gerçek tarayıcı process'ini kapatıp açtığımıza veya container
+recreation dayanıklılığına kanıt değildir; tarayıcı adımları ayrıca uygulanır.
 
 Control Plane için `HIC_AUTH_TRUSTED_ORIGIN` tam UI origin'ine ayarlanmalıdır
 (ör. Development'ta `http://127.0.0.1:19482` — `HIC_WEB_PORT` değiştirilirse o
