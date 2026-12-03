@@ -6,3 +6,5 @@
 .env
 task.json
 /.local/
+.env.*
+!.env.example
