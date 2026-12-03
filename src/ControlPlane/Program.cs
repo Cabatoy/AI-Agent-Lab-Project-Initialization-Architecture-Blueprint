@@ -17,15 +17,6 @@ builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(options =>
     options.SwaggerDoc("v1", new OpenApiInfo { Title = "Control Plane API", Version = "v1" }));
 
-var captureMailEnabled = string.Equals(
-    builder.Configuration["HIC_MAIL_CAPTURE_ENABLED"],
-    "true",
-    StringComparison.OrdinalIgnoreCase);
-if (captureMailEnabled && builder.Environment.IsProduction())
-{
-    throw new InvalidOperationException(
-        "The non-production transactional mail capture sink is forbidden in Production.");
-}
 var postgresConnectionString = builder.Configuration.GetConnectionString("Postgres")
     ?? "Host=localhost;Port=5432;Database=agentlab;Username=agentlab;Password=agentlab";
 if (builder.Configuration.GetConnectionString("Postgres") is null &&
@@ -46,17 +37,9 @@ if (runMigrationsOnly)
     return;
 }
 
-if (captureMailEnabled)
-{
-    builder.Services.AddSingleton<ITransactionalMailSender>(
-        new CaptureTransactionalMailSink(new PostgresMailDeliveryStore(postgresConnectionString),
-            builder.Environment.EnvironmentName, explicitlyEnabled: true,
-            trustedResetOrigin: builder.Configuration["HIC_MAIL_TRUSTED_RESET_ORIGIN"]));
-}
-else
-{
-    builder.Services.AddSingleton<ITransactionalMailSender, UnconfiguredTransactionalMailSender>();
-}
+builder.Services.AddSingleton<ITransactionalMailSender>(
+    TransactionalMailConfiguration.Create(builder.Configuration, builder.Environment.EnvironmentName,
+        new PostgresMailDeliveryStore(postgresConnectionString)));
 
 var redisConnectionString = builder.Configuration.GetConnectionString("Redis") ?? "localhost:6379";
 var trustedAuthOrigin = HicAuthRequestGuard.NormalizeTrustedOrigin(

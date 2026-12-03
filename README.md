@@ -72,6 +72,25 @@ provisioning'i içindir; gerçek credential veya canlı kullanıcı verisi kabul
 etmez. `/tasks` ve legacy developer preview erişimi bu mekanizmayla
 kullanıcıya özel workspace olarak genişletilmez.
 
+## Yerel parola kurtarma maili
+
+`Email:Provider`, ortam değişkeni olarak `Email__Provider`, `InMemorySink`
+veya `Disabled` değerini alır. Development ve Test ortamlarında varsayılan
+`InMemorySink`, diğer ortamlarda `Disabled`dır. Eski
+`HIC_MAIL_CAPTURE_ENABLED` ayarı, `Email:Provider` belirtilmediğinde korunur.
+Production ortamında local sink reddedilir. Kurtarma bağlantısı için ayrıca
+güvenilir HTTPS `HIC_MAIL_TRUSTED_RESET_ORIGIN` yapılandırılmalıdır. Sink,
+mail içeriğini yalnız süreç belleğinde tutar; teslimat metadata kaydı kalıcı
+bir mail outbox veya gerçek e-posta teslimi değildir.
+
+SMTP henüz uygulanmamıştır: ileride onaylı bir taşıyıcı
+`ITransactionalMailSender` arayüzünü uygulayıp
+`TransactionalMailConfiguration.Create` içinde yeni bir provider seçeneğiyle
+kaydedilebilir. Gönderim hataları, güvenilir origin kontrolü, sırların harici
+yönetimi ve delivery status/idempotency davranışı ayrıca test edilmelidir;
+yalnızca konfigürasyon değiştirerek şu an SMTP etkinleştirilemez. Gerçek
+sağlayıcı ve domain yapılandırması ayrıca onay gerektirir.
+
 Yayımlanmış PDF'ler önceki belge snapshot'ını korur ve eski kaynak yollarını
 gösterebilir. Bu refactor'a üretilmiş PDF çıktıları dahil edilmez; güncel
 yerleşim için bu bölüm ve Markdown kaynakları esas alınmalıdır.

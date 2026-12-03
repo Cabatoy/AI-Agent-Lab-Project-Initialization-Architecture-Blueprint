@@ -16,7 +16,7 @@ internal static class PasswordRecoveryEndpoints
             IAntiforgery antiforgery, ITransactionalMailSender sender, CancellationToken cancellationToken) =>
         {
             if (trustedAuthOrigin is null || linkOrigin is null || resetStore is null ||
-                sender is not CaptureTransactionalMailSink)
+                !sender.IsConfigured)
                 return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
             if (!HicAuthRequestGuard.HasTrustedOrigin(context.Request, trustedAuthOrigin))
                 return Results.StatusCode(StatusCodes.Status403Forbidden);
@@ -47,7 +47,7 @@ internal static class PasswordRecoveryEndpoints
                     }
                     catch (Exception)
                     {
-                        app.Logger.LogError("Password recovery mail was rejected; details withheld.");
+                        app.Logger.LogError("Password recovery mail delivery failed; details withheld.");
                     }
                     if (!delivered)
                     {
@@ -67,7 +67,7 @@ internal static class PasswordRecoveryEndpoints
             IAntiforgery antiforgery, ITransactionalMailSender sender, CancellationToken cancellationToken) =>
         {
             if (trustedAuthOrigin is null || linkOrigin is null || resetStore is null ||
-                sender is not CaptureTransactionalMailSink)
+                !sender.IsConfigured)
                 return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
             if (!HicAuthRequestGuard.HasTrustedOrigin(context.Request, trustedAuthOrigin))
                 return Results.StatusCode(StatusCodes.Status403Forbidden);

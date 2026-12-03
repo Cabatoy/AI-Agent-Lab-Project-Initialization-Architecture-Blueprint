@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace ControlPlane.Api.Tests;
@@ -27,7 +28,7 @@ public class PasswordRecoveryHttpTests
             options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
         });
         builder.Services.AddSingleton<ITransactionalMailSender>(
-            new CaptureTransactionalMailSink("Test", true, "https://hic.example.test"));
+            new WrappedSender(new CaptureTransactionalMailSink("Test", true, "https://hic.example.test")));
         await using var app = builder.Build();
         app.UseRouting();
         app.UseRateLimiter();
@@ -53,7 +54,7 @@ public class PasswordRecoveryHttpTests
     [PostgresFact]
     public async Task ForgotAndResetUseCaptureSinkAndRevokeOnlyOwnersSessions()
     {
-        await PasswordResetPostgresTests.WithTables(async (cs, _) =>
+        await PasswordResetPostgresTests.WithTables(async (cs, db) =>
         {
             var user = Assert.IsType<UserIdentity>((await UserIdentityStore.CreateAsync(cs, "alice@example.test", "alice")).Identity);
             var other = Assert.IsType<UserIdentity>((await UserIdentityStore.CreateAsync(cs, "bob@example.test", "bob")).Identity);
@@ -70,8 +71,14 @@ public class PasswordRecoveryHttpTests
             builder.Services.AddAntiforgery(options => options.HeaderName = HicUserSession.CsrfHeaderName);
             builder.Services.AddRateLimiter(options => options.AddPolicy("hic-password-recovery", HicLoginRateLimit.ForRequest));
             var deliveryStore = new PostgresMailDeliveryStore(cs);
-            var sink = new CaptureTransactionalMailSink(deliveryStore, "Test", true, "https://hic.example.test");
-            builder.Services.AddSingleton<ITransactionalMailSender>(sink);
+            var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Email:Provider"] = "InMemorySink",
+                ["HIC_MAIL_TRUSTED_RESET_ORIGIN"] = "https://hic.example.test"
+            }).Build();
+            var sink = Assert.IsType<CaptureTransactionalMailSink>(TransactionalMailConfiguration.Create(config, "Test", deliveryStore));
+            var sender = new WrappedSender(sink);
+            builder.Services.AddSingleton<ITransactionalMailSender>(sender);
             await using var app = builder.Build();
             app.UseRouting();
             app.UseRateLimiter();
@@ -124,10 +131,31 @@ public class PasswordRecoveryHttpTests
             Assert.True(await LocalCredentialStore.VerifyAsync(cs, other.Id, "other-password"));
             Assert.False(await sessions.IsActiveAsync(ownerSession, user.Id));
             Assert.True(await sessions.IsActiveAsync(otherSession, other.Id));
+
+            sender.Fail = true;
+            using var failedDelivery = await client.PostAsJsonAsync("/auth/password/forgot", new { identifier = "alice@example.test" });
+            Assert.Equal(HttpStatusCode.Accepted, failedDelivery.StatusCode);
+            Assert.Equal(await unknown.Content.ReadAsStringAsync(), await failedDelivery.Content.ReadAsStringAsync());
+            Assert.Equal(0, await db.ExecuteScalarAsync<int>(
+                "select count(*) from hic_password_reset_tokens where invalidated_at_utc is null and user_id = @id",
+                new { id = user.Id }));
         });
     }
 
     private sealed record CsrfResult(string Token);
+
+    private sealed class WrappedSender(ITransactionalMailSender inner) : ITransactionalMailSender
+    {
+        public bool IsConfigured => inner.IsConfigured;
+        public bool Fail { get; set; }
+
+        public Task<TransactionalMailSendResult> SendAsync(MailIntent intent, CancellationToken cancellationToken = default)
+        {
+            if (Fail)
+                throw new InvalidOperationException("Synthetic delivery failure");
+            return inner.SendAsync(intent, cancellationToken);
+        }
+    }
 
     [PostgresFact]
     public async Task MailFailuresKeepForgotGenericAndNeverRollBackSuccessfulReset()
