@@ -137,13 +137,14 @@ var localOperatorSessions = LocalOperatorSessions.Create(
     builder.Configuration["HIC_LOCAL_OPERATOR_ID"]);
 
 var workerServiceCredential = WorkerServiceCredential.Create(
-    builder.Configuration[WorkerServiceCredential.EnvironmentVariable]);
+    builder.Configuration[WorkerServiceCredential.EnvironmentVariable],
+    builder.Configuration[WorkerServiceCredential.PreviousEnvironmentVariable]);
 
 var app = builder.Build();
 if (workerServiceCredential is null)
     app.Logger.LogError(
-        "{Variable} is unset or invalid; task status writes and execution claims are fail-closed (503) until it is configured.",
-        WorkerServiceCredential.EnvironmentVariable);
+        "{Variable} is unset or invalid, or {PreviousVariable} is invalid; task status writes and execution claims are fail-closed (503) until configured.",
+        WorkerServiceCredential.EnvironmentVariable, WorkerServiceCredential.PreviousEnvironmentVariable);
 app.UseWhen(context => context.Request.Path.StartsWithSegments("/auth") ||
     context.Request.Path.StartsWithSegments("/account") ||
     context.Request.Path.StartsWithSegments("/personal"),

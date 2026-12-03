@@ -63,6 +63,7 @@ services:
       # Restricted status-only Worker credential. This stack has no Worker; when unset (default),
       # POST /tasks/{id}/status stays fail-closed (503). Supply from the environment only, never commit a value.
       HIC_WORKER_SERVICE_TOKEN: "${HIC_WORKER_SERVICE_TOKEN:-}"
+      HIC_WORKER_SERVICE_TOKEN_PREVIOUS: "${HIC_WORKER_SERVICE_TOKEN_PREVIOUS:-}"
     ports:
       - "127.0.0.1:${HIC_CONTROL_PLANE_PORT:?HIC_CONTROL_PLANE_PORT_required}:8080"
     depends_on:

@@ -6,6 +6,51 @@ public class WorkerServiceCredentialTests
 {
     private static string NewToken() => Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
 
+    [Fact]
+    public void Authenticate_AcceptsCurrentAndPreviousTokensDuringRotation()
+    {
+        var current = NewToken();
+        var previous = NewToken();
+        var credential = WorkerServiceCredential.Create(current, previous);
+
+        Assert.NotNull(credential);
+        Assert.True(credential.Authenticate(string.Concat("Bearer", " ", current)));
+        Assert.True(credential.Authenticate(string.Concat("Bearer", " ", previous)));
+        Assert.False(credential.Authenticate(string.Concat("Bearer", " ", NewToken())));
+        Assert.False(credential.Authenticate($"bearer {previous}"));
+        Assert.False(credential.Authenticate(string.Concat("Bearer", " ", previous, " ")));
+        Assert.False(credential.Authenticate(null));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    public void Authenticate_RejectsPreviousTokenAfterRetirement(string? retired)
+    {
+        var current = NewToken();
+        var previous = NewToken();
+        var credential = WorkerServiceCredential.Create(current, retired);
+
+        Assert.NotNull(credential);
+        Assert.True(credential.Authenticate(string.Concat("Bearer", " ", current)));
+        Assert.False(credential.Authenticate(string.Concat("Bearer", " ", previous)));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("too-short")]
+    public void Create_PreviousTokenCannotReplaceMissingOrMalformedCurrentToken(string? current) =>
+        Assert.Null(WorkerServiceCredential.Create(current, NewToken()));
+
+    [Theory]
+    [InlineData("   ")]
+    [InlineData("too-short")]
+    [InlineData("not base64 not base64 not base64 not base64!=")]
+    public void Create_FailsClosedForMalformedPreviousToken(string previous) =>
+        Assert.Null(WorkerServiceCredential.Create(NewToken(), previous));
+
     [Theory]
     [InlineData(null)]
     [InlineData("")]

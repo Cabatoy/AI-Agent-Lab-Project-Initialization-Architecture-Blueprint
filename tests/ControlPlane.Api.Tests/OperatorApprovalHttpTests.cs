@@ -215,6 +215,66 @@ public class OperatorApprovalHttpTests
         });
     }
 
+    [OperatorApprovalHttpFact]
+    public async Task WorkerServiceCredential_RotationAcceptsBothTokensUntilRetirement()
+    {
+        await TaskTransitionPostgresTests.WithDatabase(async (cs, db, id) =>
+        {
+            await PrepareAsync(db);
+            try
+            {
+                var current = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+                var previous = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+                var claimRequest = new { executionId = Guid.NewGuid(), workerId = Guid.NewGuid() };
+
+                await using (var rotating = await ApiProcess.StartAsync(cs, null, current, previous))
+                {
+                    foreach (var token in new[] { current, previous })
+                    {
+                        rotating.Client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+                        await db.ExecuteAsync("update tasks set status='Approved' where id=@id", new { id });
+                        using var status = await rotating.Client.PostAsJsonAsync($"/tasks/{id}/status",
+                            new { status = "Blocked", expectedStatus = "Approved" });
+                        Assert.Equal(HttpStatusCode.OK, status.StatusCode);
+                        using var approval = await rotating.Client.PostAsync($"/tasks/{id}/approve", null);
+                        Assert.Equal(HttpStatusCode.ServiceUnavailable, approval.StatusCode);
+                    }
+
+                    await db.ExecuteAsync("update tasks set status='Approved' where id=@id", new { id });
+                    foreach (var token in new[] { current, previous })
+                    {
+                        rotating.Client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+                        using var claim = await rotating.Client.PostAsJsonAsync($"/tasks/{id}/executions/claim", claimRequest);
+                        Assert.Equal(HttpStatusCode.OK, claim.StatusCode);
+                        Assert.Equal(token == current,
+                            (await claim.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("newlyClaimed").GetBoolean());
+                    }
+                }
+
+                await using (var retired = await ApiProcess.StartAsync(cs, null, current))
+                {
+                    retired.Client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", previous);
+                    using var status = await retired.Client.PostAsJsonAsync($"/tasks/{id}/status", new { status = "Blocked" });
+                    Assert.Equal(HttpStatusCode.Unauthorized, status.StatusCode);
+                    await AssertClaimStatus(retired.Client, id, HttpStatusCode.Unauthorized);
+
+                    retired.Client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", current);
+                    using var claim = await retired.Client.PostAsJsonAsync($"/tasks/{id}/executions/claim", claimRequest);
+                    Assert.Equal(HttpStatusCode.OK, claim.StatusCode);
+                }
+
+                await using var missing = await ApiProcess.StartAsync(cs, null, null, previous);
+                missing.Client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", previous);
+                await AssertFailClosed(missing.Client, id, HttpStatusCode.ServiceUnavailable);
+                Assert.Equal("Executing", await db.QuerySingleAsync<string>("select status from tasks where id=@id", new { id }));
+            }
+            finally
+            {
+                await DropFixtureAsync(db);
+            }
+        });
+    }
+
     private static async Task PrepareAsync(System.Data.IDbConnection db)
     {
         await db.ExecuteAsync("""
@@ -272,7 +332,8 @@ public class OperatorApprovalHttpTests
     {
         internal HttpClient Client { get; } = client;
 
-        internal static async Task<ApiProcess> StartAsync(string cs, string? bootstrap, string? workerToken)
+        internal static async Task<ApiProcess> StartAsync(
+            string cs, string? bootstrap, string? workerToken, string? previousWorkerToken = null)
         {
             using var listener = new TcpListener(IPAddress.Loopback, 0);
             listener.Start();
@@ -295,6 +356,7 @@ public class OperatorApprovalHttpTests
             start.Environment["HIC_LOCAL_OPERATOR_TOKEN"] = bootstrap ?? "";
             start.Environment["HIC_LOCAL_OPERATOR_ID"] = bootstrap is null ? "" : Guid.NewGuid().ToString();
             start.Environment["HIC_WORKER_SERVICE_TOKEN"] = workerToken ?? "";
+            start.Environment["HIC_WORKER_SERVICE_TOKEN_PREVIOUS"] = previousWorkerToken ?? "";
             start.Environment["Logging__LogLevel__Default"] = "None";
             var process = Process.Start(start) ?? throw new InvalidOperationException("Unable to start isolated test API.");
             process.OutputDataReceived += (_, _) => { };
