@@ -2,7 +2,7 @@ import http from 'node:http';
 import type { Plugin } from 'vite';
 import { COMMAND_CENTER_HEADER, COMMAND_CENTER_HEADER_VALUE, MAX_REQUEST_BYTES, registrationPasswordFitsLogin, validateCreateTask } from './src/limits';
 
-const readPath = /^\/api\/(?:health|tasks|plans|diagnostics\/local|tasks\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
+const readPath = /^\/api\/(?:health|tasks|diagnostics\/local|tasks\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
 const userAuthPath = /^\/api\/(?:auth\/(?:csrf|session|login|logout|register|password\/(?:forgot|reset))|account\/me)$/;
 const personalTaskPath = /^\/api\/personal\/tasks(?:\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?$/i;
 const personalProviderPath = '/api/personal/providers';

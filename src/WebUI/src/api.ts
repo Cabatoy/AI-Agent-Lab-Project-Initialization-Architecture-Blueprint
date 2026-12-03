@@ -99,17 +99,6 @@ export interface Task {
   createdAtUtc: string;
   updatedAtUtc: string;
 }
-export interface Plan {
-  id: string;
-  projectKey: string | null;
-  requestTitle: string;
-  requestDescription: string | null;
-  status: string;
-  planSummary: string;
-  createdAtUtc: string;
-  updatedAtUtc: string;
-}
-
 type Guard<T> = (value: unknown) => value is T;
 const object = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const str = (v: unknown): v is string => typeof v === 'string';
@@ -169,9 +158,6 @@ const personalJobRun: Guard<PersonalJobRun> = (v): v is PersonalJobRun => object
   (v.completedAtUtc === null || date(v.completedAtUtc));
 const personalConversation: Guard<PersonalConversation> = (v): v is PersonalConversation => object(v) &&
   guid(v.id) && str(v.title) && date(v.createdAtUtc);
-const plan: Guard<Plan> = (v): v is Plan => object(v) && guid(v.id) && nullable(v.projectKey) &&
-  str(v.requestTitle) && nullable(v.requestDescription) && str(v.status) && str(v.planSummary) &&
-  date(v.createdAtUtc) && date(v.updatedAtUtc);
 const list = <T>(guard: Guard<T>): Guard<T[]> => (v): v is T[] => Array.isArray(v) && v.every(guard);
 const hicAccount: Guard<HicAccount> = (v): v is HicAccount => object(v) && guid(v.id) &&
   str(v.email) && v.email.length > 0 && v.email.length <= 320 &&
@@ -618,6 +604,5 @@ export const api = {
     if (!guid(id)) return Promise.reject(new ApiError('invalid', 'Invalid task identifier.'));
     return get(`/tasks/${id}`, task);
   },
-  plans: () => get('/plans', list(plan)),
   createTask,
 };

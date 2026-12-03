@@ -297,7 +297,7 @@ export function AuthExperience({ onOpenPreview }: { onOpenPreview: () => void })
       <aside className="auth-preview-note" aria-label="Developer preview boundary">
         {status !== 'logout-unconfirmed' && operation !== 'logout' && <>
           <strong>Developer preview is separate and not private.</strong>
-          <p>Legacy tasks, plans, Command Center and local tools are unprotected and not scoped to user accounts.</p>
+          <p>Legacy tasks, Command Center and local tools are unprotected and not scoped to user accounts.</p>
           <button className="text-button" type="button" onClick={onOpenPreview}>Open developer preview</button>
         </>}
       </aside>
