@@ -17,7 +17,8 @@ internal static class ProductSchemaMigrator
         new("015-personal-conversations.sql", "hic_personal_conversations", PersonalConversationSchema.MigrationSql),
         new("017-registration-invites.sql", "hic_registration_invites", RegistrationInviteSchema.MigrationSql),
         new("018-personal-task-runs.sql", "hic_personal_task_runs", PersonalJobSchema.MigrationSql),
-        new("019-operator-key-daily-quota.sql", "hic_operator_key_daily_usage", OperatorKeyQuotaSchema.MigrationSql)
+        new("019-operator-key-daily-quota.sql", "hic_operator_key_daily_usage", OperatorKeyQuotaSchema.MigrationSql),
+        new("020-mail-delivery-states.sql", "hic_mail_delivery_states", ControlPlane.Api.TransactionalMail.MailDeliverySchema.MigrationSql)
     ];
 
     internal static async Task ApplyAsync(

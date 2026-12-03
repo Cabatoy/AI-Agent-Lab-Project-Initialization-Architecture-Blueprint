@@ -17,9 +17,6 @@ builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(options =>
     options.SwaggerDoc("v1", new OpenApiInfo { Title = "Control Plane API", Version = "v1" }));
 
-builder.Services.AddSingleton<ITransactionalMailSender>(
-    TransactionalMailConfiguration.Create(builder.Configuration, builder.Environment.EnvironmentName));
-
 var postgresConnectionString = builder.Configuration.GetConnectionString("Postgres")
     ?? "Host=localhost;Port=5432;Database=agentlab;Username=agentlab;Password=agentlab";
 if (builder.Configuration.GetConnectionString("Postgres") is null &&
@@ -40,10 +37,15 @@ if (runMigrationsOnly)
     return;
 }
 
+builder.Services.AddSingleton<ITransactionalMailSender>(
+    TransactionalMailConfiguration.Create(builder.Configuration, builder.Environment.EnvironmentName,
+        new PostgresMailDeliveryStore(postgresConnectionString)));
+
 var redisConnectionString = builder.Configuration.GetConnectionString("Redis") ?? "localhost:6379";
 var trustedAuthOrigin = HicAuthRequestGuard.NormalizeTrustedOrigin(
     builder.Configuration["HIC_AUTH_TRUSTED_ORIGIN"], builder.Environment.IsDevelopment());
 var userSessionStore = new HicUserSessionStore(postgresConnectionString);
+HicAuthDataProtection.Configure(builder);
 var cookieSecurePolicy = !builder.Environment.IsDevelopment() ||
     trustedAuthOrigin?.StartsWith("https://", StringComparison.OrdinalIgnoreCase) == true
     ? CookieSecurePolicy.Always
@@ -55,7 +57,7 @@ builder.Services.AddAuthentication(HicUserSession.Scheme)
     {
         options.Cookie.Name = HicUserSession.CookieName;
         options.Cookie.HttpOnly = true;
-        options.Cookie.SameSite = SameSiteMode.Strict;
+        options.Cookie.SameSite = SameSiteMode.Lax;
         options.Cookie.SecurePolicy = cookieSecurePolicy;
         options.Cookie.Path = "/";
         options.Cookie.IsEssential = true;
@@ -261,7 +263,7 @@ app.MapPost("/auth/login", async (HttpContext context, HicUserLoginRequest reque
     var principal = new ClaimsPrincipal(new ClaimsIdentity(claims, HicUserSession.Scheme));
     await context.SignInAsync(HicUserSession.Scheme, principal, new AuthenticationProperties
     {
-        IsPersistent = false,
+        IsPersistent = true,
         AllowRefresh = false,
         IssuedUtc = now,
         ExpiresUtc = expiresAt

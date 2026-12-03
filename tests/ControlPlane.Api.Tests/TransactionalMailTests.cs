@@ -4,8 +4,8 @@ namespace ControlPlane.Api.Tests;
 
 public sealed class TransactionalMailTests
 {
-    private static readonly DateTimeOffset ResetExpiry =
-        new(2026, 12, 1, 12, 30, 0, TimeSpan.Zero);
+    private static readonly DateTimeOffset ResetExpiry = DateTimeOffset.UtcNow.AddMinutes(30);
+    private static readonly Guid Owner = Guid.NewGuid();
     private const string TrustedResetOrigin = "https://auth.example.com";
 
     [Theory]
@@ -164,9 +164,9 @@ public sealed class TransactionalMailTests
             }
         };
 
-        Assert.Equal(TransactionalMailSendStatus.Captured, (await sink.SendAsync(accepted)).Status);
+        Assert.Equal(TransactionalMailSendStatus.Captured, (await sink.SendAsync(accepted with { RecipientUserId = Owner })).Status);
         await Assert.ThrowsAsync<TransactionalMailValidationException>(
-            () => sink.SendAsync(rejected));
+            () => sink.SendAsync(rejected with { RecipientUserId = Owner }));
         Assert.Single(sink.Captures);
     }
 
@@ -200,7 +200,7 @@ public sealed class TransactionalMailTests
             "capture-idempotency-0001",
             ResetExpiry,
             "Ada");
-        var captured = await sink.SendAsync(intent);
+        var captured = await sink.SendAsync(intent with { RecipientUserId = Owner });
 
         Assert.Equal(TransactionalMailSendStatus.Captured, captured.Status);
         Assert.Single(sink.Captures);
@@ -226,8 +226,8 @@ public sealed class TransactionalMailTests
             ResetExpiry,
             "Ada");
 
-        var first = await sink.SendAsync(intent);
-        var second = await sink.SendAsync(intent);
+        var first = await sink.SendAsync(intent with { RecipientUserId = Owner });
+        var second = await sink.SendAsync(intent with { RecipientUserId = Owner });
 
         Assert.Equal(TransactionalMailSendStatus.Captured, first.Status);
         Assert.Equal(TransactionalMailSendStatus.Duplicate, second.Status);
@@ -246,9 +246,9 @@ public sealed class TransactionalMailTests
             "Ada");
         var second = first with { Recipient = "other@example.com" };
 
-        await sink.SendAsync(first);
+        await sink.SendAsync(first with { RecipientUserId = Owner });
         await Assert.ThrowsAsync<TransactionalMailValidationException>(
-            () => sink.SendAsync(second));
+            () => sink.SendAsync(second with { RecipientUserId = Owner }));
         Assert.Single(sink.Captures);
     }
 

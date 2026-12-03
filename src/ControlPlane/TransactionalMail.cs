@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 
 namespace ControlPlane.Api.TransactionalMail;
@@ -19,6 +20,10 @@ public sealed record MailIntent
     public required string IdempotencyKey { get; init; }
     public required DateTimeOffset SemanticExpiresAtUtc { get; init; }
     public required IReadOnlyDictionary<string, string> Placeholders { get; init; }
+    public Guid RecipientUserId { get; init; }
+    public Guid CorrelationId { get; init; } = Guid.NewGuid();
+
+    public override string ToString() => "MailIntent { content = [redacted] }";
 
     public static MailIntent CreatePasswordReset(
         string recipient,
@@ -65,46 +70,64 @@ public sealed record MailIntent
             Recipient = recipient,
             Locale = locale,
             IdempotencyKey = idempotencyKey,
-            SemanticExpiresAtUtc = changedAtUtc,
+            SemanticExpiresAtUtc = changedAtUtc.AddDays(1),
             Placeholders = new ReadOnlyDictionary<string, string>(placeholders)
         };
     }
 
-    public string Fingerprint()
+    // Rendering only: no verification policy or verified-event integration is implied.
+    public static MailIntent CreateVerifiedWelcome(string recipient, string locale, string idempotencyKey,
+        DateTimeOffset expiresAtUtc, string displayName) => new()
     {
-        var canonical = new StringBuilder()
-            .Append(Version).Append('\n')
-            .Append(TemplateKey).Append('\n')
-            .Append(Recipient).Append('\n')
-            .Append(Locale).Append('\n')
-            .Append(SemanticExpiresAtUtc.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture)).Append('\n');
-        foreach (var pair in Placeholders.OrderBy(pair => pair.Key, StringComparer.Ordinal))
-            canonical.Append(pair.Key).Append('=').Append(pair.Value).Append('\n');
-        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical.ToString())));
-    }
+        Version = ContractVersion,
+        TemplateKey = TransactionalMailTemplateKeys.VerifiedWelcome,
+        Recipient = recipient,
+        Locale = locale,
+        IdempotencyKey = idempotencyKey,
+        SemanticExpiresAtUtc = expiresAtUtc,
+        Placeholders = new ReadOnlyDictionary<string, string>(
+            new Dictionary<string, string> { ["displayName"] = displayName })
+    };
+
+    public string Fingerprint() => Convert.ToHexString(SHA256.HashData(
+        JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            Version, TemplateKey, RecipientUserId, CorrelationId, Recipient, Locale,
+            Expiry = SemanticExpiresAtUtc.ToUniversalTime(),
+            Values = Placeholders.OrderBy(pair => pair.Key, StringComparer.Ordinal).ToArray()
+        })));
 }
 
 public static class TransactionalMailTemplateKeys
 {
     public const string PasswordReset = "hic.password-reset";
     public const string PasswordChanged = "hic.password-changed";
+    public const string VerifiedWelcome = "hic.verified-welcome";
 }
 
 public sealed record CapturedMail(
     string Subject,
     string HtmlBody,
     string PlainTextBody,
-    MailIntent Intent);
+    MailIntent Intent)
+{
+    public override string ToString() => "CapturedMail { content = [redacted] }";
+}
 
 public enum TransactionalMailSendStatus
 {
     Captured,
-    Duplicate
+    Duplicate,
+    Pending,
+    Failed
 }
 
 public sealed record TransactionalMailSendResult(
     TransactionalMailSendStatus Status,
-    string IdempotencyKey);
+    string IdempotencyKey)
+{
+    public override string ToString() => $"TransactionalMailSendResult {{ Status = {Status} }}";
+}
 
 public interface ITransactionalMailSender
 {
@@ -139,10 +162,20 @@ public sealed class TransactionalMailTemplateRenderer
     private static readonly Regex EmailPattern =
         new(@"^[^@\s]+@[^@\s]+\.[^@\s]+$", RegexOptions.CultureInvariant);
     private static readonly Regex IdempotencyPattern =
-        new(@"^[A-Za-z0-9][A-Za-z0-9._:-]{15,127}$", RegexOptions.CultureInvariant);
+        new(@"\A[A-Za-z0-9][A-Za-z0-9._:-]{15,127}\z", RegexOptions.CultureInvariant);
 
     public CapturedMail Render(MailIntent intent)
     {
+        if (intent is null || intent.Placeholders is null)
+            throw new TransactionalMailValidationException("Mail intent and placeholders are required.");
+        if (intent.Placeholders.Count > 3)
+            throw new TransactionalMailValidationException("Missing or unexpected template placeholders.");
+        // Never retain caller-owned mutable dictionaries in a capture or fingerprint.
+        intent = intent with
+        {
+            Placeholders = new ReadOnlyDictionary<string, string>(
+                new Dictionary<string, string>(intent.Placeholders, StringComparer.Ordinal))
+        };
         ValidateIntent(intent);
 
         var locale = intent.Locale.ToLowerInvariant();
@@ -160,7 +193,7 @@ public sealed class TransactionalMailTemplateRenderer
 
             var html = locale == "tr"
                 ? $"""
-                   <html><body style="font-family:Arial,sans-serif;color:#172033">
+                   <html lang="tr"><body style="font-family:Arial,sans-serif;color:#172033">
                    <h1>Şifrenizi sıfırlayın</h1>
                    <p>Merhaba {EscapeHtml(safeName)},</p>
                    <p>HIC hesabınız için şifre sıfırlama talebini aldık.</p>
@@ -169,7 +202,7 @@ public sealed class TransactionalMailTemplateRenderer
                    </body></html>
                    """
                 : $"""
-                   <html><body style="font-family:Arial,sans-serif;color:#172033">
+                   <html lang="en"><body style="font-family:Arial,sans-serif;color:#172033">
                    <h1>Reset your password</h1>
                    <p>Hello {EscapeHtml(safeName)},</p>
                    <p>We received a password reset request for your HIC account.</p>
@@ -191,14 +224,14 @@ public sealed class TransactionalMailTemplateRenderer
             var safeName = EscapePlainText(displayName);
             var html = locale == "tr"
                 ? $"""
-                   <html><body style="font-family:Arial,sans-serif;color:#172033">
+                   <html lang="tr"><body style="font-family:Arial,sans-serif;color:#172033">
                    <h1>Şifreniz değiştirildi</h1>
                    <p>Merhaba {EscapeHtml(safeName)},</p>
                    <p>HIC hesabınızın şifresi {EscapeHtml(changedAt.ToString("u", CultureInfo.InvariantCulture))} tarihinde değiştirildi.</p>
                    </body></html>
                    """
                 : $"""
-                   <html><body style="font-family:Arial,sans-serif;color:#172033">
+                   <html lang="en"><body style="font-family:Arial,sans-serif;color:#172033">
                    <h1>Password changed</h1>
                    <p>Hello {EscapeHtml(safeName)},</p>
                    <p>The password for your HIC account was changed at {EscapeHtml(changedAt.ToString("u", CultureInfo.InvariantCulture))}.</p>
@@ -211,11 +244,22 @@ public sealed class TransactionalMailTemplateRenderer
             return new CapturedMail(subject, html, text, intent);
         }
 
-        throw new TransactionalMailValidationException($"Unknown template key.");
+        if (intent.TemplateKey == TransactionalMailTemplateKeys.VerifiedWelcome)
+        {
+            var subject = locale == "tr" ? "HIC hesabınıza hoş geldiniz" : "HIC welcome to your account";
+            var greeting = locale == "tr" ? "Merhaba" : "Hello";
+            var message = locale == "tr" ? "HIC hesabınıza hoş geldiniz." : "Welcome to your HIC account.";
+            return new CapturedMail(subject,
+                $"<html lang=\"{locale}\"><body><h1>{EscapeHtml(subject)}</h1><p>{greeting} {EscapeHtml(displayName)},</p><p>{message}</p></body></html>",
+                $"{subject}\n\n{greeting} {displayName},\n\n{message}", intent);
+        }
+
+        throw new TransactionalMailValidationException("Unknown template key.");
     }
 
-    internal static bool IsValidRecipient(string recipient) =>
-        recipient.Length <= 254 && EmailPattern.IsMatch(recipient);
+    internal static bool IsValidRecipient(string? recipient) =>
+        !string.IsNullOrEmpty(recipient) && recipient.Length <= 254 &&
+        !recipient.Any(char.IsControl) && EmailPattern.IsMatch(recipient);
 
     private void ValidateIntent(MailIntent intent)
     {
@@ -225,7 +269,8 @@ public sealed class TransactionalMailTemplateRenderer
             throw new TransactionalMailValidationException("Recipient is not a valid email address.");
         if (intent.Locale is not ("tr" or "en"))
             throw new TransactionalMailValidationException("Only TR/EN locales are supported.");
-        if (!IdempotencyPattern.IsMatch(intent.IdempotencyKey))
+        if (intent.IdempotencyKey is null || intent.IdempotencyKey.Length > 128 ||
+            !IdempotencyPattern.IsMatch(intent.IdempotencyKey))
             throw new TransactionalMailValidationException("Idempotency key is invalid.");
         if (intent.Placeholders is null)
             throw new TransactionalMailValidationException("Placeholders are required.");
@@ -234,10 +279,15 @@ public sealed class TransactionalMailTemplateRenderer
             ValidateReset(intent);
         else if (intent.TemplateKey == TransactionalMailTemplateKeys.PasswordChanged)
             ValidateChanged(intent);
+        else if (intent.TemplateKey == TransactionalMailTemplateKeys.VerifiedWelcome)
+        {
+            AssertExactKeys(intent.Placeholders, "displayName");
+            AssertSafeText(intent.Placeholders["displayName"], "displayName", 100);
+        }
         else
             throw new TransactionalMailValidationException("Unknown template key.");
 
-        if (intent.SemanticExpiresAtUtc == default)
+        if (intent.SemanticExpiresAtUtc == default || intent.CorrelationId == Guid.Empty)
             throw new TransactionalMailValidationException("Semantic expiry is required.");
     }
 
@@ -246,7 +296,8 @@ public sealed class TransactionalMailTemplateRenderer
         AssertExactKeys(intent.Placeholders, "displayName", "resetUrl", "resetExpiresAtUtc");
         AssertSafeText(intent.Placeholders["displayName"], "displayName", 100);
         var resetUrl = intent.Placeholders["resetUrl"];
-        if (resetUrl.Length > 2048 ||
+        if (string.IsNullOrEmpty(resetUrl) || resetUrl.Length > 2048 ||
+            resetUrl.Any(character => char.IsControl(character) || char.IsWhiteSpace(character)) ||
             !Uri.TryCreate(resetUrl, UriKind.Absolute, out var uri) ||
             uri.Scheme != Uri.UriSchemeHttps ||
             !string.IsNullOrEmpty(uri.UserInfo) ||
@@ -256,7 +307,8 @@ public sealed class TransactionalMailTemplateRenderer
                 _trustedResetOrigin.GetLeftPart(UriPartial.Authority),
                 StringComparison.OrdinalIgnoreCase))
             throw new TransactionalMailValidationException("Reset URL must use the configured trusted HTTPS origin.");
-        ParseRequiredDate(intent.Placeholders["resetExpiresAtUtc"], "resetExpiresAtUtc");
+        if (ParseRequiredDate(intent.Placeholders["resetExpiresAtUtc"], "resetExpiresAtUtc") != intent.SemanticExpiresAtUtc)
+            throw new TransactionalMailValidationException("Reset expiry does not match intent expiry.");
     }
 
     private static void ValidateChanged(MailIntent intent)
@@ -276,13 +328,14 @@ public sealed class TransactionalMailTemplateRenderer
     private static void AssertSafeText(string value, string name, int maxLength)
     {
         if (string.IsNullOrWhiteSpace(value) || value.Length > maxLength ||
-            value.Contains('\r') || value.Contains('\n'))
+            value.Any(char.IsControl))
             throw new TransactionalMailValidationException($"Placeholder {name} is missing or invalid.");
     }
 
     private static DateTimeOffset ParseRequiredDate(string value, string name)
     {
-        if (!DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture,
+        if (string.IsNullOrEmpty(value) || value.Length > 64 || value.Any(char.IsControl) ||
+            !DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture,
                 DateTimeStyles.RoundtripKind, out var result))
             throw new TransactionalMailValidationException($"Placeholder {name} is missing or invalid.");
         return result;
@@ -299,15 +352,26 @@ public sealed class CaptureTransactionalMailSink : ITransactionalMailSender
 {
     private readonly ConcurrentDictionary<string, CapturedMail> _captures = new(StringComparer.Ordinal);
     private readonly TransactionalMailTemplateRenderer _renderer;
+    private readonly IMailDeliveryStore _deliveryStore;
+    private readonly TimeProvider _clock;
 
     public CaptureTransactionalMailSink(
-        string environmentName, bool explicitlyEnabled, string? trustedResetOrigin = null)
+        string environmentName, bool explicitlyEnabled, string? trustedResetOrigin = null,
+        TimeProvider? timeProvider = null)
+        : this(new InMemoryMailDeliveryStore(), environmentName, explicitlyEnabled, trustedResetOrigin, timeProvider)
+    { }
+
+    internal CaptureTransactionalMailSink(IMailDeliveryStore deliveryStore,
+        string environmentName, bool explicitlyEnabled, string? trustedResetOrigin = null,
+        TimeProvider? timeProvider = null)
     {
         if (explicitlyEnabled != true)
             throw new InvalidOperationException("Development capture sink requires explicit enablement.");
         if (string.Equals(environmentName, "Production", StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("Development capture sink is forbidden in Production.");
         _renderer = new TransactionalMailTemplateRenderer(trustedResetOrigin);
+        _deliveryStore = deliveryStore;
+        _clock = timeProvider ?? TimeProvider.System;
     }
 
     public IReadOnlyCollection<CapturedMail> Captures =>
@@ -315,29 +379,57 @@ public sealed class CaptureTransactionalMailSink : ITransactionalMailSender
 
     public bool IsConfigured => true;
 
-    public Task<TransactionalMailSendResult> SendAsync(
+    public async Task<TransactionalMailSendResult> SendAsync(
         MailIntent intent,
         CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(intent);
-        var captured = _renderer.Render(intent);
-        var fingerprint = intent.Fingerprint();
-
-        if (_captures.TryGetValue(intent.IdempotencyKey, out var existing))
+        try { return await SendCoreAsync(intent, cancellationToken); }
+        catch (TransactionalMailValidationException) { throw; }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception)
         {
-            if (existing.Intent.Fingerprint() != fingerprint)
-                throw new TransactionalMailValidationException(
-                    "The idempotency key is already associated with a different mail intent.");
-            return Task.FromResult(new TransactionalMailSendResult(
-                TransactionalMailSendStatus.Duplicate, intent.IdempotencyKey));
+            throw new InvalidOperationException("Mail capture could not be confirmed; details withheld.");
         }
+    }
 
-        if (_captures.TryAdd(intent.IdempotencyKey, captured))
-            return Task.FromResult(new TransactionalMailSendResult(
-                TransactionalMailSendStatus.Captured, intent.IdempotencyKey));
+    private async Task<TransactionalMailSendResult> SendCoreAsync(
+        MailIntent intent, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var captured = _renderer.Render(intent);
+        intent = captured.Intent;
+        if (intent.RecipientUserId == Guid.Empty || intent.SemanticExpiresAtUtc <= _clock.GetUtcNow())
+            throw new TransactionalMailValidationException("Mail owner or semantic expiry is invalid.");
+        var state = MailDeliveryState.Create(intent, _clock.GetUtcNow());
+        var claim = await _deliveryStore.ClaimAsync(state, cancellationToken);
+        if (!claim.Acquired)
+            return new(claim.State.Status switch
+            {
+                MailDeliveryStatus.Captured => TransactionalMailSendStatus.Duplicate,
+                MailDeliveryStatus.Failed => TransactionalMailSendStatus.Failed,
+                _ => TransactionalMailSendStatus.Pending
+            }, intent.IdempotencyKey);
 
-        return Task.FromResult(new TransactionalMailSendResult(
-            TransactionalMailSendStatus.Duplicate, intent.IdempotencyKey));
+        // Bodies are volatile. Metadata is NOT an outbox: pending/ambiguous results never resend.
+        // A cancellation/expiry observed here is definitely before capture and can be retried explicitly.
+        // Once capture starts, any ambiguous result must stay pending.
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (intent.SemanticExpiresAtUtc <= _clock.GetUtcNow())
+                throw new TransactionalMailValidationException("Mail semantic expiry has elapsed.");
+        }
+        catch (Exception exception) when (exception is OperationCanceledException or TransactionalMailValidationException)
+        {
+            await _deliveryStore.CompleteAsync(state.DeliveryKeyHash, MailDeliveryStatus.Failed,
+                _clock.GetUtcNow(), CancellationToken.None);
+            throw;
+        }
+        if (!_captures.TryAdd(state.DeliveryKeyHash, captured))
+            throw new InvalidOperationException("Capture state is ambiguous; automatic resend is forbidden.");
+        await _deliveryStore.CompleteAsync(state.DeliveryKeyHash, MailDeliveryStatus.Captured,
+            _clock.GetUtcNow(), CancellationToken.None);
+        return new(TransactionalMailSendStatus.Captured, intent.IdempotencyKey);
     }
 
     public void Clear() => _captures.Clear();

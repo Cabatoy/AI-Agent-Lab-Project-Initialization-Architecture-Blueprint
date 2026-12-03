@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using Dapper;
 using Npgsql;
+using ControlPlane.Api.TransactionalMail;
 
 namespace ControlPlane.Api.Tests;
 
@@ -78,7 +79,8 @@ public class PasswordResetPostgresTests
             var token = Assert.IsType<string>(await store.IssueAsync(owner));
             Assert.False(await store.ResetPasswordByTokenAsync("invalid", "owner-new"));
             Assert.False(await store.ResetPasswordByTokenAsync(token, ""));
-            Assert.True(await store.ResetPasswordByTokenAsync(token, "owner-new"));
+            Assert.Equal(owner, await store.ResetPasswordByTokenReturningOwnerAsync(token, "owner-new"));
+            Assert.Null(await store.ResetPasswordByTokenReturningOwnerAsync(token, "replay"));
             Assert.False(await store.ResetPasswordByTokenAsync(token, "replay"));
             Assert.False(await LocalCredentialStore.VerifyAsync(cs, owner, "owner-old"));
             Assert.True(await LocalCredentialStore.VerifyAsync(cs, owner, "owner-new"));
@@ -100,19 +102,19 @@ public class PasswordResetPostgresTests
             var store = new PasswordResetStore(cs, NewKey());
             var token = Assert.IsType<string>(await store.IssueAsync(owner));
             var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            async Task<bool> Redeem(string password)
+            async Task<Guid?> Redeem(string password)
             {
                 await start.Task;
-                return await store.ResetPasswordByTokenAsync(token, password);
+                return await store.ResetPasswordByTokenReturningOwnerAsync(token, password);
             }
 
             var attempts = new[] { Redeem("new-first"), Redeem("new-second") };
             start.SetResult();
             var outcomes = await Task.WhenAll(attempts);
-            Assert.Single(outcomes, succeeded => succeeded);
-            Assert.Single(outcomes, succeeded => !succeeded);
-            Assert.Equal(outcomes[0], await LocalCredentialStore.VerifyAsync(cs, owner, "new-first"));
-            Assert.Equal(outcomes[1], await LocalCredentialStore.VerifyAsync(cs, owner, "new-second"));
+            Assert.Single(outcomes, result => result == owner);
+            Assert.Single(outcomes, result => result is null);
+            Assert.Equal(outcomes[0].HasValue, await LocalCredentialStore.VerifyAsync(cs, owner, "new-first"));
+            Assert.Equal(outcomes[1].HasValue, await LocalCredentialStore.VerifyAsync(cs, owner, "new-second"));
             Assert.False(await LocalCredentialStore.VerifyAsync(cs, owner, "original"));
             Assert.True(await LocalCredentialStore.VerifyAsync(cs, other, "other-original"));
             Assert.False(await store.ResetPasswordByTokenAsync(token, "replayed"));
@@ -269,7 +271,12 @@ public class PasswordResetPostgresTests
                     try
                     {
                         await db.ExecuteAsync(PasswordResetSchema.MigrationSql);
-                        try { await test(cs, db); }
+                        try
+                        {
+                            await db.ExecuteAsync(MailDeliverySchema.MigrationSql);
+                            try { await test(cs, db); }
+                            finally { await db.ExecuteAsync("drop table hic_mail_delivery_states restrict;"); }
+                        }
                         finally { await db.ExecuteAsync("drop table hic_password_reset_tokens restrict;"); }
                     }
                     finally { await db.ExecuteAsync("drop table hic_user_sessions restrict;"); }
