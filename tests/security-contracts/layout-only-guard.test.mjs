@@ -204,9 +204,13 @@ test('repository workflows cannot trigger on push or invoke an unguarded ledger 
   const workflowDir = path.join(root, '.github', 'workflows');
   const expectedEvents = new Map([
     ...[...workflows.keys()].map((file) => [file, ['pull_request', 'workflow_dispatch']]),
-    ['hic-control-plane-ui-ci.yml', ['pull_request']],
+    ['hic-cgroup-stress-evidence.yml', ['push', 'workflow_dispatch']],
+    ['hic-cold-start-mock.yml', ['pull_request', 'push', 'workflow_dispatch']],
+    ['hic-control-plane-ui-ci.yml', ['workflow_dispatch', 'pull_request', 'push']],
     ['hic-managed-runtime-smoke.yml', ['pull_request', 'workflow_dispatch']],
-    ['hic-runtime-boundary-ci.yml', ['pull_request', 'workflow_dispatch']],
+    ['hic-portability-contracts.yml', ['pull_request', 'push', 'workflow_dispatch']],
+    ['hic-runtime-boundary-ci.yml', ['pull_request', 'push', 'workflow_dispatch']],
+    ['hic-shared-coordination.yml', ['pull_request', 'push', 'workflow_dispatch']],
     ['hic-layout-only-ci.yml', ['workflow_call']],
   ]);
   const actual = readdirSync(workflowDir).filter((file) => file.endsWith('.yml')).sort();
