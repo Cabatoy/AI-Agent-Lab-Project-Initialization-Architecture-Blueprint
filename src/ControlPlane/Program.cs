@@ -26,18 +26,6 @@ if (captureMailEnabled && builder.Environment.IsProduction())
     throw new InvalidOperationException(
         "The non-production transactional mail capture sink is forbidden in Production.");
 }
-if (captureMailEnabled)
-{
-    builder.Services.AddSingleton<ITransactionalMailSender>(
-        new CaptureTransactionalMailSink(
-            builder.Environment.EnvironmentName, explicitlyEnabled: true,
-            trustedResetOrigin: builder.Configuration["HIC_MAIL_TRUSTED_RESET_ORIGIN"]));
-}
-else
-{
-    builder.Services.AddSingleton<ITransactionalMailSender, UnconfiguredTransactionalMailSender>();
-}
-
 var postgresConnectionString = builder.Configuration.GetConnectionString("Postgres")
     ?? "Host=localhost;Port=5432;Database=agentlab;Username=agentlab;Password=agentlab";
 if (builder.Configuration.GetConnectionString("Postgres") is null &&
@@ -56,6 +44,18 @@ if (runMigrationsOnly)
 {
     await ProductSchemaMigrator.ApplyAsync(postgresConnectionString);
     return;
+}
+
+if (captureMailEnabled)
+{
+    builder.Services.AddSingleton<ITransactionalMailSender>(
+        new CaptureTransactionalMailSink(new PostgresMailDeliveryStore(postgresConnectionString),
+            builder.Environment.EnvironmentName, explicitlyEnabled: true,
+            trustedResetOrigin: builder.Configuration["HIC_MAIL_TRUSTED_RESET_ORIGIN"]));
+}
+else
+{
+    builder.Services.AddSingleton<ITransactionalMailSender, UnconfiguredTransactionalMailSender>();
 }
 
 var redisConnectionString = builder.Configuration.GetConnectionString("Redis") ?? "localhost:6379";

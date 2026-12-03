@@ -239,6 +239,10 @@ public class PasswordRecoveryBrowserTests
                     .ToContainTextAsync("If an account exists");
                 var captured = Assert.Single(sink.Captures);
                 Assert.Equal("alice@example.test", captured.Intent.Recipient);
+                Assert.Equal(alice.Id, captured.Intent.RecipientUserId);
+                Assert.Contains("password reset", captured.Subject);
+                Assert.Contains("Reset my password", captured.HtmlBody);
+                Assert.Contains("Reset link:", captured.PlainTextBody);
                 var link = captured.Intent.Placeholders["resetUrl"];
                 Assert.Equal(origin, new Uri(link).GetLeftPart(UriPartial.Authority));
 
@@ -248,6 +252,30 @@ public class PasswordRecoveryBrowserTests
                 await recoveryPage.GetByLabel("Confirm new password").FillAsync(newPassword);
                 await recoveryPage.GetByRole(AriaRole.Button, new() { Name = "Change password" }).ClickAsync();
                 await Assertions.Expect(recoveryPage.GetByRole(AriaRole.Status)).ToContainTextAsync("Password changed");
+                var changed = Assert.Single(sink.Captures, mail => mail.Intent.TemplateKey == TransactionalMailTemplateKeys.PasswordChanged);
+                Assert.Equal(alice.Id, changed.Intent.RecipientUserId);
+                Assert.Equal(alice.NormalizedEmail, changed.Intent.Recipient);
+                Assert.Contains("password changed", changed.Subject);
+                Assert.Contains("Password changed", changed.HtmlBody);
+                Assert.Contains("password", changed.PlainTextBody);
+                var deliveries = new PostgresMailDeliveryStore(cs);
+                Assert.Equal(2, (await deliveries.ReadForUserAsync(alice.Id)).Count);
+                Assert.Empty(await deliveries.ReadForUserAsync(bob.Id));
+                phase = "rejecting replay without another notification";
+                var replayToken = Uri.UnescapeDataString(new Uri(link).Query["?reset_token=".Length..]);
+                Assert.Equal(400, await recoveryPage.EvaluateAsync<int>("""
+                    async payload => {
+                        const csrf = await (await fetch('/api/auth/csrf')).json();
+                        const response = await fetch('/api/auth/password/reset', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json', 'X-HIC-CSRF': csrf.requestToken },
+                            body: JSON.stringify(payload)
+                        });
+                        return response.status;
+                    }
+                    """, new { token = replayToken, newPassword }));
+                Assert.Equal(2, sink.Captures.Count);
+                Assert.Equal(2, (await deliveries.ReadForUserAsync(alice.Id)).Count);
                 Assert.False(new Uri(recoveryPage.Url).Query.Contains("reset_token", StringComparison.Ordinal));
 
                 phase = "verifying existing sessions";

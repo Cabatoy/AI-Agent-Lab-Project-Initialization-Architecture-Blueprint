@@ -15,7 +15,8 @@ public sealed class ProductSchemaMigratorTests
         "015-personal-conversations.sql",
         "017-registration-invites.sql",
         "018-personal-task-runs.sql",
-        "019-operator-key-daily-quota.sql"
+        "019-operator-key-daily-quota.sql",
+        "020-mail-delivery-states.sql"
     ];
 
     [PostgresFact]
@@ -36,6 +37,8 @@ public sealed class ProductSchemaMigratorTests
                 "select to_regclass('hic_personal_task_runs') is not null;"));
             Assert.True(await connection.ExecuteScalarAsync<bool>(
                 "select to_regclass('hic_operator_key_daily_usage') is not null;"));
+            Assert.True(await connection.ExecuteScalarAsync<bool>(
+                "select to_regclass('hic_mail_delivery_states') is not null;"));
             Assert.DoesNotContain(applied, id => id.StartsWith("003-", StringComparison.Ordinal));
             Assert.DoesNotContain(applied, id => id.StartsWith("004-", StringComparison.Ordinal));
         });
@@ -156,7 +159,7 @@ public sealed class ProductSchemaMigratorTests
 
             foreach (var table in new[]
             {
-                "hic_operator_key_daily_usage", "hic_personal_task_runs", "hic_registration_invites",
+                "hic_mail_delivery_states", "hic_operator_key_daily_usage", "hic_personal_task_runs", "hic_registration_invites",
                 "hic_password_reset_tokens", "hic_personal_conversations", "hic_personal_tasks",
                 "hic_user_sessions", "local_password_credentials", "user_identities",
                 "task_status_transitions", "task_executions", "execution_plans",

@@ -64,13 +64,13 @@ jobs:
           print("PASS: fresh managed PostgreSQL schema v2 + Redis + Control Plane")
           PY
           migration_count="$(docker compose -f deploy/hic-managed/compose.yaml exec -T postgres psql -U hic -d hic -Atc 'select count(*) from schema_migrations')"
-          if [ "$migration_count" != "9" ]; then
-            echo "Expected nine product migrations, got $migration_count"
+          if [ "$migration_count" != "10" ]; then
+            echo "Expected ten product migrations, got $migration_count"
             exit 1
           fi
           quota_table="$(docker compose -f deploy/hic-managed/compose.yaml exec -T postgres psql -U hic -d hic -Atc "select to_regclass('hic_operator_key_daily_usage') is not null")"
           if [ "$quota_table" != "t" ]; then echo "Operator quota migration is missing"; exit 1; fi
-          echo "PASS: all product migrations applied, including 019; 003/004 remain excluded"
+          echo "PASS: all product migrations applied, including 020; 003/004 remain excluded"
       - name: Test real Vite Command Center proxy creating a single Draft
         shell: bash
         run: |
@@ -117,7 +117,7 @@ jobs:
           fi
           docker compose -f deploy/hic-managed/compose.yaml run --rm migrate
           migration_count="$(docker compose -f deploy/hic-managed/compose.yaml exec -T postgres psql -U hic -d hic -Atc 'select count(*) from schema_migrations')"
-          if [ "$migration_count" != "9" ]; then
+          if [ "$migration_count" != "10" ]; then
             echo "Forward migration rerun changed the ledger: $migration_count"
             exit 1
           fi
