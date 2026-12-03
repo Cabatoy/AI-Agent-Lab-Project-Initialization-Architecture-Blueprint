@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.DependencyInjection;
@@ -8,13 +9,69 @@ namespace ControlPlane.Api.Tests;
 
 public class HicAuthDataProtectionTests
 {
+    [LinuxUserDataFact]
+    public async Task DefaultKeyringCreatesMissingUserDataDirectoryInFreshProcess()
+    {
+        var userData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData,
+            Environment.SpecialFolderOption.DoNotVerify), "HIC", "Tests", "clean-user-data-" + Guid.NewGuid().ToString("N"));
+        var keyring = Path.Combine(userData, "HIC", "ControlPlane", "DataProtection-Keys");
+        var start = new ProcessStartInfo("dotnet")
+        {
+            WorkingDirectory = AppContext.BaseDirectory,
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true
+        };
+        start.ArgumentList.Add(typeof(HicUserSessionStore).Assembly.Location);
+        start.Environment.Remove(HicAuthDataProtection.DirectorySetting);
+        start.Environment["XDG_DATA_HOME"] = userData;
+        start.Environment["ASPNETCORE_ENVIRONMENT"] = "Development";
+        start.Environment["ASPNETCORE_HOSTINGSTARTUPASSEMBLIES"] = "";
+        start.Environment["ConnectionStrings__Postgres"] = "Host=127.0.0.1;Port=1;Database=unused;Username=unused";
+        start.Environment["ConnectionStrings__Redis"] = "127.0.0.1:1,connectTimeout=100,connectRetry=0";
+        start.Environment["DatabaseMigrations__Enabled"] = "false";
+        start.Environment["Logging__LogLevel__Default"] = "None";
+        Assert.False(Directory.Exists(userData));
+        using var process = Process.Start(start)!;
+        var output = process.StandardOutput.ReadToEndAsync();
+        var error = process.StandardError.ReadToEndAsync();
+        try
+        {
+            for (var attempt = 0; attempt < 100 && !process.HasExited && !Directory.Exists(keyring); attempt++)
+                await Task.Delay(100);
+            Assert.True(Directory.Exists(keyring),
+                "Startup must create the default keyring even when the per-user data directory does not yet exist; output withheld.");
+            if (!OperatingSystem.IsWindows())
+                Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute,
+                    File.GetUnixFileMode(keyring));
+        }
+        finally
+        {
+            if (!process.HasExited) process.Kill(entireProcessTree: true);
+            await process.WaitForExitAsync();
+            await output;
+            await error;
+            if (Directory.Exists(userData)) Directory.Delete(userData, recursive: true);
+        }
+    }
+
     [Fact]
     public void DefaultKeyringUsesAppSpecificPerUserPersistentDirectory()
     {
-        var userData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        var userData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData,
+            Environment.SpecialFolderOption.DoNotVerify);
         Assert.False(string.IsNullOrWhiteSpace(userData));
         Assert.Equal(Path.Combine(userData, "HIC", "ControlPlane", "DataProtection-Keys"),
             HicAuthDataProtection.ResolveDirectory(null));
+    }
+
+    public sealed class LinuxUserDataFactAttribute : FactAttribute
+    {
+        public LinuxUserDataFactAttribute()
+        {
+            if (!OperatingSystem.IsLinux())
+                Skip = "The XDG user-data-directory regression applies to Linux.";
+        }
     }
 
     [Theory]

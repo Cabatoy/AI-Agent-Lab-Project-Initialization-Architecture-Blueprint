@@ -43,7 +43,8 @@ internal static class HicAuthDataProtection
             return Path.GetFullPath(configured);
         }
 
-        var userData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        var userData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData,
+            Environment.SpecialFolderOption.DoNotVerify);
         if (string.IsNullOrWhiteSpace(userData) || !Path.IsPathFullyQualified(userData))
             throw new InvalidOperationException("A persistent per-user authentication keyring directory is required.");
         return Path.Combine(userData, "HIC", "ControlPlane", "DataProtection-Keys");
