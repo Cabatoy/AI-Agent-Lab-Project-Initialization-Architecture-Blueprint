@@ -10,6 +10,7 @@ export function PersonalTasks({ onSessionEnded }: { onSessionEnded: () => void }
   const [providers, setProviders] = useState<PersonalProvider[] | null>(null);
   const [runs, setRuns] = useState<PersonalJobRun[] | null>(null);
   const [runsError, setRunsError] = useState(false);
+  const [runsLoading, setRunsLoading] = useState(false);
   const [providerId, setProviderId] = useState('');
   const [apiKey, setApiKey] = useState('');
   const [title, setTitle] = useState('');
@@ -59,12 +60,29 @@ export function PersonalTasks({ onSessionEnded }: { onSessionEnded: () => void }
     return () => { alive.current = false; listSequence.current++; detailSequence.current++; };
   }, [refresh]);
 
+  const refreshRuns = async (id: string, sequence: number) => {
+    setRunsLoading(true);
+    setRunsError(false);
+    try {
+      const jobRuns = await api.personalJobRuns(id);
+      if (alive.current && sequence === detailSequence.current) setRuns(jobRuns);
+    } catch (reason) {
+      if (alive.current && sequence === detailSequence.current) {
+        if (reason instanceof ApiError && reason.status === 401) handleError(reason);
+        else setRunsError(true);
+      }
+    } finally {
+      if (alive.current && sequence === detailSequence.current) setRunsLoading(false);
+    }
+  };
+
   const open = async (id: string) => {
     const sequence = ++detailSequence.current;
     setDetail(null);
     setProviders(null);
     setRuns(null);
     setRunsError(false);
+    setRunsLoading(true);
     setProviderId('');
     setApiKey('');
     setError(null);
@@ -82,15 +100,7 @@ export function PersonalTasks({ onSessionEnded }: { onSessionEnded: () => void }
     } catch (reason) {
       if (alive.current && sequence === detailSequence.current) handleError(reason);
     }
-    try {
-      const jobRuns = await api.personalJobRuns(id);
-      if (alive.current && sequence === detailSequence.current) setRuns(jobRuns);
-    } catch (reason) {
-      if (alive.current && sequence === detailSequence.current) {
-        if (reason instanceof ApiError && reason.status === 401) handleError(reason);
-        else setRunsError(true);
-      }
-    }
+    if (alive.current && sequence === detailSequence.current) await refreshRuns(id, sequence);
   };
 
   const create = async (event: React.FormEvent<HTMLFormElement>) => {
@@ -118,21 +128,22 @@ export function PersonalTasks({ onSessionEnded }: { onSessionEnded: () => void }
   const selected = providers?.find(provider => provider.id === providerId) ?? null;
   const run = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!detail || running) return;
+    if (!detail || running || runsLoading) return;
     if (!selected || selected.availability !== 'hosted-free' || !selected.selectable) {
       setError('Choose a provider before running this job.');
       return;
     }
     const key = apiKey;
+    const sequence = detailSequence.current;
     setApiKey('');
     setRunning(true);
     setError(null);
     try {
       const started = await api.startPersonalJob(detail.id, selected.id, selected.requiresKey ? key : undefined);
-      if (!alive.current) return;
+      if (!alive.current || sequence !== detailSequence.current) return;
       setRuns(current => [started, ...(current ?? []).filter(item => item.id !== started.id)]);
     } catch (reason) {
-      if (alive.current) handleError(reason);
+      if (alive.current && sequence === detailSequence.current) handleError(reason);
     } finally {
       if (alive.current) setRunning(false);
     }
@@ -159,9 +170,11 @@ export function PersonalTasks({ onSessionEnded }: { onSessionEnded: () => void }
       <h3>{detail.title}</h3>
       <p className="preserve">{detail.description || 'No description provided.'}</p>
       <h4>Run history</h4>
+      <button className="secondary" type="button" disabled={runsLoading || running}
+        onClick={() => void refreshRuns(detail.id, detailSequence.current)}>Refresh run history</button>
       {runsError && <p className="auth-error" role="alert">Run history is unavailable.</p>}
-      {!runsError && runs === null && <p role="status">Loading run history…</p>}
-      {!runsError && runs?.length === 0 && <p className="muted">Not run yet</p>}
+      {runsLoading && <p role="status">Loading run history…</p>}
+      {!runsLoading && !runsError && runs?.length === 0 && <p className="muted">Not run yet</p>}
       {runs && runs.length > 0 && <ul>{runs.map(item => <li key={item.id}>
         <p className="muted">{item.status} · {item.providerId}</p>
         <time dateTime={item.createdAtUtc}>{new Date(item.createdAtUtc).toLocaleString()}</time>
@@ -182,7 +195,7 @@ export function PersonalTasks({ onSessionEnded }: { onSessionEnded: () => void }
           <input id="personal-provider-key" type="password" autoComplete="off" value={apiKey}
             onChange={event => setApiKey(event.target.value)} />
         </>}
-        <button className="primary" type="submit" disabled={running || selected?.availability !== 'hosted-free' || !selected.selectable}>
+        <button className="primary" type="submit" disabled={running || runsLoading || selected?.availability !== 'hosted-free' || !selected.selectable}>
           {running ? 'Running…' : 'Run with selected provider'}
         </button>
       </form>}
