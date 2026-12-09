@@ -45,3 +45,4 @@ Geliştirme için kaynak doğruluk [AGENTS.md](../AGENTS.md) ve orada belirtilen
 - Local Podman prototipi, lifecycle komutları ve devam bağlamı için [README](../README.md), [kararlar](../docs-md/02-current-decisions.md) ve [ADR-001](../docs-md/decisions/adr-001-podman-local-prototype.md) kaydını güncel tut.
 - Büyük bir milestone tamamlandığında [devam noktasını](../docs-md/continuation.md) güncelle: doğrulanmış durum, açık teknik işler ve önerilen bir sonraki kontrol noktası. Mimari kararları ve açık soruları kendi kayıtlarında tut.
 - AWS, GitHub, framework, fiyat veya mevzuata ilişkin zamana duyarlı iddiaları doğrulamadan kesin bilgi gibi sunma.
+- External research: follow the Agent Reach section in `AGENTS.md` and `docs-md/agent-reach.md` (skill in `.github/skills/agent-reach`).

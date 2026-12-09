@@ -27,3 +27,14 @@ For AWS sandbox access and browser testing from Windows, follow the
 Owner decision dated 2026-12-01: prioritize [#243 — platform-independent development](https://github.com/Cabatoy/AI-Agent-Lab-Project-Initialization-Architecture-Blueprint/issues/243) and [#242 — legacy Relay retirement](https://github.com/Cabatoy/AI-Agent-Lab-Project-Initialization-Architecture-Blueprint/issues/242). Do not start unrelated MVP work until the portability gate is approved. Preserve existing work; no destructive cancellation. Existing agent jobs are not assumed stopped by this file.
 
 A provider with insufficient capabilities must report the missing capability; never pretend an API credential alone grants terminal, GitHub writes, scheduling or execution. See the continuity contract for onboarding and handover. No provider-specific tool is required by this entry point.
+
+## Agent Reach (external research — required)
+
+- Use the `agent-reach` skill (`.github/skills/agent-reach/SKILL.md`) for read-only lookups outside this repo:
+  GitHub repos/issues/PRs, web pages, YouTube subtitles, Reddit and the other listed channels.
+  It is required whenever built-in search/fetch is unavailable, blocked or incomplete, and for
+  platforms built-in tools cannot read. Project use cases, install and rules: `docs-md/agent-reach.md`.
+- Read-only; never log in for the owner or handle credentials; stop on `PLATFORM_BLOCKED`,
+  `RATE_LIMITED`, `NEED_LOGIN`. Development research only, never product runtime.
+- Any agent (Copilot, Codex, Cursor, Gemini, Grok, local models): load the skill if your tool supports
+  Agent Skills, otherwise read its SKILL.md and use the CLI; without a shell, report the missing capability.
