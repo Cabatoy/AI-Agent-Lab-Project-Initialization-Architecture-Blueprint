@@ -1,0 +1,73 @@
+{
+  "version": 1,
+  "project": "Cabatoy/AI-Agent-Lab-Project-Initialization-Architecture-Blueprint",
+  "classification": "internal-development-only",
+  "status": "pilot; source observations reviewed, runtime claims must be reverified",
+  "entries": [
+    {
+      "id": "HIC-001",
+      "tags": [
+        "continuity",
+        "relay",
+        "scope"
+      ],
+      "status": "reviewed_observation",
+      "source": "https://github.com/Cabatoy/AI-Agent-Lab-Project-Initialization-Architecture-Blueprint/blob/73a4de933af19585fb4b044a35ccae5f216b906f/AGENTS.md",
+      "observation": "Legacy Developer Relay retired; portability priority #243 and #242; preserve Control Plane/Worker/AgentBridge approval boundaries.",
+      "action": "Recheck current owner decision and eligible task; never revive legacy relay or bypass lease.",
+      "invalidate": "Owner-approved policy or portability gate changes."
+    },
+    {
+      "id": "HIC-002",
+      "tags": [
+        "coordination",
+        "lease",
+        "scheduler"
+      ],
+      "status": "reviewed_observation",
+      "source": "https://github.com/Cabatoy/AI-Agent-Lab-Project-Initialization-Architecture-Blueprint/blob/73a4de933af19585fb4b044a35ccae5f216b906f/contracts/development/README.md",
+      "observation": "SQLite coordination is offline reference; shared HTTPS adapter is prototype, shared durable claim store unverified; event-id conflict and recovery scope documented.",
+      "action": "Inspect actual claims and capability; no competing automated coordinators or assumed scheduler; use authorized recovery only.",
+      "invalidate": "Verified shared deployment or contract changes."
+    },
+    {
+      "id": "HIC-003",
+      "tags": [
+        "workspace",
+        "execution",
+        "runtime"
+      ],
+      "status": "reviewed_observation",
+      "source": "https://github.com/Cabatoy/AI-Agent-Lab-Project-Initialization-Architecture-Blueprint/blob/73a4de933af19585fb4b044a35ccae5f216b906f/docs-md/continuation.md",
+      "observation": "Canonical source layout and historical native workspace.inspect checkpoint; execution disabled at that checkpoint, not current status.",
+      "action": "Verify current checkout and actual runtime/approval before action; do not use historical checkpoint as live proof.",
+      "invalidate": "Current runtime or source/approval changes."
+    },
+    {
+      "id": "HIC-004",
+      "tags": [
+        "contracts",
+        "test",
+        "portability"
+      ],
+      "status": "reviewed_observation",
+      "source": "https://github.com/Cabatoy/AI-Agent-Lab-Project-Initialization-Architecture-Blueprint/blob/73a4de933af19585fb4b044a35ccae5f216b906f/contracts/development/README.md",
+      "observation": "Offline contracts validate shape/safety only; not provider or scheduler operational evidence.",
+      "action": "Use existing portability tests for contract edits and distinguish offline vs actual integration.",
+      "invalidate": "Contract, test harness or adapter changes."
+    },
+    {
+      "id": "HIC-005",
+      "tags": [
+        "isolation",
+        "auth",
+        "evidence"
+      ],
+      "status": "reviewed_observation",
+      "source": "https://github.com/Cabatoy/AI-Agent-Lab-Project-Initialization-Architecture-Blueprint/blob/73a4de933af19585fb4b044a35ccae5f216b906f/docs-md/continuation.md",
+      "observation": "Third-account isolation checkpoint references ae5548a and historical CI; run history, memory and legacy migration remain open in that checkpoint.",
+      "action": "Check latest exact source and scope; do not extrapolate isolation to untested features.",
+      "invalidate": "New acceptance evidence or affected isolation code changes."
+    }
+  ]
+}
