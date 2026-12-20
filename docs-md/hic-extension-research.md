@@ -26,3 +26,14 @@ HIC için hedef, modeli değiştirdiğimizde bağlamı korumak, günlük model k
 - [Strix](https://github.com/usestrix/strix)
 
 İsim eşleştirmesinde FreeLLM API için `tashfeenahmed/freellmapi`, Strix için `usestrix/strix` esas alındı. Bulgular proje dokümanlarından geliyor. HIC üzerinde kurulum ve çalıştırma doğrulaması bekliyor.
+
+## External repository research — 2026-12-20 (candidate only)
+**Kaynak incelemesi; çalışma zamanı denenmedi, benimsenmedi.** #306. Aşağıdaki kamuya açık referanslar ürün mimarisi için adaydır; mevcut HIC kontrol düzlemi, Worker, AgentBridge ve onay sözleşmeleri değişmez.
+
+| Referans | Potansiyel katkı / sınır |
+|---|---|
+| [OpenHands Agent Canvas](https://github.com/OpenHands/OpenHands/tree/5bb24e7224c01e45eea0449a5e04b71b2ea3718a) ve [Software Agent SDK](https://github.com/OpenHands/software-agent-sdk/tree/e677905b39d15d3a112caa5f046aa98a39c72a1a) (MIT) | Çeşitli agent backend'leri, oturum/workspace ve durum API'leri için güçlü karşılaştırma. Canvas UI ile Agent Server ve otomasyon servisinin sorumluluğu ayrı; doğrudan host erişimi potansiyel risk. HIC onay/deny, portability ve provider-neutral arayüzlerini koru. Ayrı yetkilendirme sonrası sentetik issue ve izole sahte backend ile sözleşme testi; gerçek agent, token, otomatik dispatch veya legacy Relay yeniden etkinleşmez. |
+| [Maxun](https://github.com/getmaxun/maxun/tree/c20573d94c0c2aaca551941d2ade4d9bcd9f8b86) (AGPL v3) | İzinli kamu kaynaklarında model/release radar araştırmasını yapılandırma; kaydedilmiş robot, kaynak/tarih, API/SDK/MCP. OSS/cloud kapsamı farklı. Lisans ve yükseltilmiş tarayıcı yetkileri incelenmeden kurma; veri paylaşımı, source access, rate limit, manuel onay sınırları korunur; fixture dışında veri çekilmez. |
+| [Coolify](https://github.com/coollabsio/coolify/tree/19f2c79ef0721d009be0e516eb0140167f6e130c) (Apache-2.0) | Docker tabanlı staging/operasyon referansı; HIC mevcut host veya AWS mimarisi göçü değildir. Yeni altyapı, harcama ve deploy yok. |
+
+Tekrar değerlendirme: sabitlenmiş revizyon, güvenlik/lisans, çalışma ortamı, gerçek provider yetenekleri ve maliyet onayından sonra; önce sentetik veriyle en küçük pilot. Bu araştırma Markdown notudur; yayın dokümanı/ürün veya sözleşme değişikliği değildir.
